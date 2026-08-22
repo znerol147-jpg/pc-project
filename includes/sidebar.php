@@ -289,7 +289,7 @@ $role = isset($_SESSION['role']) ? $_SESSION['role'] : '';
             </div>
         </div>
         
-        <?php if(in_array($role, ['admin', 'operation_manager', 'branch_manager'])): ?>
+        <?php if(in_array($role, ['admin'])): ?>
 <a href="pricing_review.php" class="nav-item <?php echo $current_page == 'pricing_review.php' ? 'active' : ''; ?>">
     <i class="fa-solid fa-tags"></i> <span>Pricing Review</span>
 </a>
@@ -312,7 +312,7 @@ $role = isset($_SESSION['role']) ? $_SESSION['role'] : '';
         </a>
         <?php endif; ?>
 
-        <?php if(in_array($role, ['admin', 'operation_manager', 'branch_manager', 'sales_manager'])): ?>
+        <?php if(in_array($role, ['admin', 'operation_manager', 'branch_manager', 'sales_manager', 'sales_associate'])): ?>
         <a href="reports.php" class="nav-item <?php echo $current_page == 'reports.php' ? 'active' : ''; ?>">
             <i class="fa-solid fa-chart-line"></i> <span>Reports</span>
         </a>

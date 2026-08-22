@@ -85,7 +85,9 @@ $csrf_token = $_SESSION['csrf_token'];
                 </select> 
                 <button class="btn-filter" id="archiveToggleBtn" onclick="toggleArchives()" style="margin-right: 10px;"><i class="fa-solid fa-box-archive"></i> Archives</button> 
                 <button class="btn-add" style="background:#476eef; margin-right: 10px;" onclick="openPRModal()"><i class="fa-solid fa-cart-plus"></i> Create Purchase Request</button>  
-                <button class="btn-add" style="background:#05cd99; margin-right: 10px;" onclick="openShipmentsModal()"><i class="fa-solid fa-truck-ramp-box"></i> Receive Shipments</button>                  
+                <?php if ($_SESSION['role'] !== 'sales_associate'): ?>
+                    <button class="btn-add" style="background:#05cd99; margin-right: 10px;" onclick="openShipmentsModal()"><i class="fa-solid fa-truck-ramp-box"></i> Receive Shipments</button>
+                <?php endif; ?>
                 <button class="btn-add" onclick="openModal()"><i class="fa-solid fa-plus"></i> Add Item</button> 
             </div> 
         </div> 
@@ -243,7 +245,7 @@ $csrf_token = $_SESSION['csrf_token'];
             <div class="modal-header"><h2><i class="fa-solid fa-receipt"></i> Delivery Info</h2><i class="fa-solid fa-xmark close-btn" onclick="document.getElementById('deliveryDetailsModal').style.display='none'"></i></div>  
             <div style="margin-bottom:15px;"> 
                 <label style="font-size:11px; font-weight:bold; color:#a3aed0;">Delivery Receipt (DR) #</label> 
-                <input type="text" id="recvDrNumber" placeholder="Scan or type DR #" style="width:100%; padding:10px; border:1px solid #ccc; border-radius:6px; font-size:14px;"> 
+                <input type="text" id="recvDrNumber" placeholder="Scan or type DR #" required style="width:100%; padding:10px; border:1px solid #ccc; border-radius:6px; font-size:14px;"> 
             </div> 
             <div style="margin-bottom:15px;"> 
                 <label style="font-size:11px; font-weight:bold; color:#a3aed0;">Delivery Date</label> 
@@ -251,7 +253,7 @@ $csrf_token = $_SESSION['csrf_token'];
             </div> 
             <div style="margin-bottom:20px;"> 
                 <label style="font-size:11px; font-weight:bold; color:#a3aed0;">Courier / Delivery Personnel</label> 
-                <input type="text" id="recvDelMan" placeholder="Name of courier" style="width:100%; padding:10px; border:1px solid #ccc; border-radius:6px; font-size:14px;"> 
+                <input type="text" id="recvDelMan" placeholder="Name of courier" required style="width:100%; padding:10px; border:1px solid #ccc; border-radius:6px; font-size:14px;"> 
             </div>  
             <div class="modal-footer"><button class="btn-save" style="background:#476eef; width:100%;" onclick="proceedToProcessDelivery()">Next Step <i class="fa-solid fa-arrow-right"></i></button></div> 
         </div> 
@@ -479,10 +481,12 @@ $csrf_token = $_SESSION['csrf_token'];
                 
                 if (USER_ROLE === 'admin' || USER_ROLE === 'operation_manager') { 
                     if (!isViewingArchived) {
-                        btns += `<div class="action-btn edit-btn" onclick="editItem(${item.id})" title="Edit"><i class="fa-solid fa-pen"></i></div>`;
+                        if (USER_ROLE === 'admin') {
+                            btns += `<div class="action-btn edit-btn" onclick="editItem(${item.id})" title="Edit"><i class="fa-solid fa-pen"></i></div>`;
+                        }
                         btns += `<div class="action-btn archive-btn" onclick="openActionModal('archive', ${item.id})" title="Archive"><i class="fa-solid fa-box-archive"></i></div>`;
                     } else {
-                        btns += `<div class="action-btn edit-btn" onclick="openActionModal('restore', ${item.id})" title="Restore"><i class="fa-solid fa-rotate-left"></i></div>`;
+                        btns += `<div class="action-btn restore-btn" onclick="openActionModal('restore', ${item.id})" title="Restore"><i class="fa-solid fa-rotate-left"></i></div>`;
                     }
                 }
                 
@@ -822,11 +826,24 @@ $csrf_token = $_SESSION['csrf_token'];
             document.getElementById('deliveryDetailsModal').style.display = 'block'; 
         } 
 
-        function proceedToProcessDelivery() { 
+        function proceedToProcessDelivery() {
+            const drNumber = document.getElementById('recvDrNumber').value.trim();
+            const deliveryMan = document.getElementById('recvDelMan').value.trim();
+
+            if (!drNumber || !deliveryMan) {
+                notifyWarning('Delivery receipt and delivery personnel are required before proceeding.');
+                if (!drNumber) {
+                    document.getElementById('recvDrNumber').focus();
+                } else {
+                    document.getElementById('recvDelMan').focus();
+                }
+                return;
+            }
+
             deliveryInfo = { 
-                dr_number: document.getElementById('recvDrNumber').value.trim() || 'N/A', 
+                dr_number: drNumber, 
                 delivery_date: document.getElementById('recvDelDate').value, 
-                delivery_man: document.getElementById('recvDelMan').value.trim() || 'N/A' 
+                delivery_man: deliveryMan 
             };  
             document.getElementById('deliveryDetailsModal').style.display = 'none';  
             
@@ -1177,7 +1194,28 @@ $csrf_token = $_SESSION['csrf_token'];
         }
 
         // --- LOW STOCK PURCHASE REQUEST WORKFLOW ---
-        function openPRModal() {
+        async function loadSubmittedPRItems() {
+            try {
+                const res = await fetch('../api/orders_api.php?action=get_requests', { credentials: 'include' });
+                const data = await res.json();
+                const submittedIds = [];
+
+                (data.requests || []).forEach(request => {
+                    (request.items || []).forEach(item => {
+                        if (item.product_id && (!item.status || item.status === 'Pending')) {
+                            submittedIds.push(parseInt(item.product_id, 10));
+                        }
+                    });
+                });
+
+                submittedPRItems = [...new Set([...submittedPRItems, ...submittedIds])];
+            } catch (e) {
+                console.error('Error loading submitted purchase requests:', e);
+            }
+        }
+
+        async function openPRModal() {
+            await loadSubmittedPRItems();
             const tbody = document.getElementById("prItemsBody");
             tbody.innerHTML = "";
             document.getElementById("selectAllPR").checked = false;
@@ -1187,7 +1225,16 @@ $csrf_token = $_SESSION['csrf_token'];
             btn.innerText = "Submit Request";
             btn.disabled = false;
 
-            const lowStockItems = inventory.filter(item => 
+            let allInventoryItems = inventory;
+            try {
+                const res = await fetch('../api/api.php?limit=-1&archived=0&category=All', { credentials: 'include' });
+                const data = await res.json();
+                allInventoryItems = Array.isArray(data) ? data : [];
+            } catch (e) {
+                console.error('Error loading full inventory for purchase requests:', e);
+            }
+
+            const lowStockItems = allInventoryItems.filter(item =>
                 parseInt(item.stock, 10) <= lowStockLimit && 
                 item.supplier_id && 
                 item.supplier_name !== '-' && 
@@ -1200,9 +1247,9 @@ $csrf_token = $_SESSION['csrf_token'];
             }
 
             lowStockItems.forEach(item => {
-                let isSubmitted = submittedPRItems.includes(item.id);
+                let isSubmitted = submittedPRItems.includes(parseInt(item.id, 10));
                 let actionHtml = isSubmitted 
-                    ? '<span style="color:#05cd99; font-size:11px; font-weight:bold;"><i class="fa-solid fa-check"></i> Requested</span>'
+                    ? `<input type="checkbox" class="pr-item-checkbox" checked disabled aria-label="${escapeHtml(item.name)} already requested"> <span style="color:#05cd99; font-size:11px; font-weight:bold;">Requested</span>`
                     : `<input type="checkbox" class="pr-item-checkbox" data-id="${item.id}" data-name="${escapeHtml(item.name)}" data-supid="${item.supplier_id}" data-supname="${escapeHtml(item.supplier_name)}">`;
 
                 tbody.innerHTML += `
@@ -1219,12 +1266,12 @@ $csrf_token = $_SESSION['csrf_token'];
         }
 
         function toggleSelectAllPR(master) {
-            const checkboxes = document.querySelectorAll(".pr-item-checkbox");
+            const checkboxes = document.querySelectorAll(".pr-item-checkbox:not(:disabled)");
             checkboxes.forEach(cb => cb.checked = master.checked);
         }
 
         async function submitBulkPR() {
-            const checkboxes = document.querySelectorAll(".pr-item-checkbox:checked");
+            const checkboxes = document.querySelectorAll(".pr-item-checkbox:checked:not(:disabled)");
             if (checkboxes.length === 0) {
                 return notifyWarning("Please select at least one item to request.");
             }
@@ -1243,13 +1290,6 @@ $csrf_token = $_SESSION['csrf_token'];
             btn.innerText = "Submitted";
             btn.disabled = true;
 
-            // Instantly hide the checkboxes and disable them in memory
-            checkboxes.forEach(cb => {
-                submittedPRItems.push(parseInt(cb.getAttribute('data-id'), 10)); // Track as submitted globally
-                cb.style.display = "none";
-                cb.parentElement.innerHTML = '<span style="color:#05cd99; font-size:11px; font-weight:bold;"><i class="fa-solid fa-check"></i> Requested</span>';
-            });
-
             try {
                 const res = await fetch("../api/orders_api.php?action=create_request", {
                     method: "POST",
@@ -1259,6 +1299,12 @@ $csrf_token = $_SESSION['csrf_token'];
                 const data = await res.json();
                 
                 if (!data.error) {
+                    checkboxes.forEach(cb => {
+                        submittedPRItems.push(parseInt(cb.getAttribute('data-id'), 10));
+                        cb.checked = true;
+                        cb.disabled = true;
+                        cb.insertAdjacentHTML('afterend', ' <span style="color:#05cd99; font-size:11px; font-weight:bold;">Requested</span>');
+                    });
                     notifySuccess("Purchase Request successfully submitted!");
                     setTimeout(() => { document.getElementById("prModal").style.display = "none"; }, 1500);
                 } else {
@@ -1308,6 +1354,9 @@ $csrf_token = $_SESSION['csrf_token'];
                         processShipment(targetPoId);
                     }
                 }, 400);
+            }
+            if (urlParams.get('action') === 'create_request') {
+                setTimeout(() => openPRModal(), 400);
             }
         });
     </script> 

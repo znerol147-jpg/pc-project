@@ -46,6 +46,81 @@ ob_clean();
 // --- GET REQUESTS ---
 if ($method === 'GET') {
 
+    if ($action === 'inventory_valuation') {
+        $category = $conn->real_escape_string($_GET['category'] ?? 'All');
+        $categorySql = $category !== 'All' ? " AND i.category = '$category'" : '';
+        $rows = [];
+
+        $inventoryQ = $conn->query("SELECT i.id, i.name, i.category, i.stock, i.cost_price, i.price, i.date_added
+                                    FROM inventory i
+                                    WHERE i.is_archived = 0 AND i.category != 'Service'$categorySql
+                                    ORDER BY i.category ASC, i.name ASC");
+        if (!$inventoryQ) {
+            http_response_code(500);
+            echo json_encode(['error' => 'Unable to load inventory valuation data.']);
+            exit;
+        }
+
+        while ($product = $inventoryQ->fetch_assoc()) {
+            $productId = (int) $product['id'];
+            $defectiveQty = 0;
+            $claimIds = [];
+            $claimsQ = $conn->query("SELECT id FROM warranty_claims WHERE product_id = $productId AND status != 'Rejected'");
+            if ($claimsQ) {
+                while ($claim = $claimsQ->fetch_assoc()) {
+                    $claimIds[] = (int) $claim['id'];
+                }
+                $defectiveQty = count($claimIds);
+            }
+
+            $reservedQty = 0;
+            $reservedQ = $conn->query("SELECT COALESCE(SUM(bi.quantity), 0) AS reserved_qty
+                                       FROM build_items bi
+                                       JOIN custom_builds cb ON cb.id = bi.build_id
+                                       WHERE bi.product_id = $productId
+                                         AND cb.status NOT IN ('Cancelled', 'Completed')");
+            if ($reservedQ) {
+                $reservedQty = (int) ($reservedQ->fetch_assoc()['reserved_qty'] ?? 0);
+            }
+
+            $qtyOnHand = (int) ($product['stock'] ?? 0);
+            $unitCost = (float) ($product['cost_price'] ?? 0);
+            $unitSellPrice = (float) ($product['price'] ?? 0);
+            $reorderLevel = 5;
+            $availableQty = $qtyOnHand - $reservedQty - $defectiveQty;
+            $assetValue = $qtyOnHand * $unitCost;
+            $potentialValue = $availableQty * $unitSellPrice;
+            $margin = $potentialValue - ($availableQty * $unitCost);
+            $daysInStock = $product['date_added'] ? max(0, (int) floor((time() - strtotime($product['date_added'])) / 86400)) : 0;
+            $badges = [];
+            if ($defectiveQty > 0) $badges[] = 'DEFECTIVE (' . $defectiveQty . ')';
+            if ($reservedQty > 0) $badges[] = 'RESERVED (' . $reservedQty . ')';
+            if ($availableQty <= $reorderLevel) $badges[] = 'LOW STOCK';
+
+            $rows[] = [
+                'productID' => $productId,
+                'productName' => $product['name'],
+                'category' => $product['category'],
+                'qtyOnHand' => $qtyOnHand,
+                'reservedQty' => $reservedQty,
+                'defectiveQty' => $defectiveQty,
+                'availableSellableQty' => $availableQty,
+                'unitCost' => $unitCost,
+                'unitSellPrice' => $unitSellPrice,
+                'lineTotalAssetValue' => $assetValue,
+                'linePotentialSalesValue' => $potentialValue,
+                'lineEstimatedGrossMargin' => $margin,
+                'daysInStock' => $daysInStock,
+                'statusBadges' => $badges,
+                'linkedWarrantyClaimIDs' => $claimIds,
+                'minReorderLevel' => $reorderLevel
+            ];
+        }
+
+        echo json_encode(['generated_at' => date('Y-m-d H:i:s'), 'rows' => $rows]);
+        exit;
+    }
+
     // Fetch Transaction Details (Used for the Accordion [+] button and Print Receipt)
     if ($action === 'get_transaction_details') {
         $tid = $conn->real_escape_string($_GET['transaction_id']);
@@ -68,6 +143,24 @@ if ($method === 'GET') {
             $items[] = $r; 
         }
 
+        if (empty($items) && strpos($tid, 'BUILD-') === 0) {
+            $buildId = intval(str_replace('BUILD-', '', $tid));
+            $fallbackQ = $conn->query("SELECT bi.product_id, i.name AS product_name,
+                                              bi.serial_number, bi.quantity,
+                                              (bi.price_at_time * bi.quantity) AS total_price,
+                                              i.cost_price, cb.payment_method,
+                                              cb.date_added AS sale_date, 'Sold' AS status
+                                       FROM build_items bi
+                                       JOIN inventory i ON i.id = bi.product_id
+                                       JOIN custom_builds cb ON cb.id = bi.build_id
+                                       WHERE bi.build_id = $buildId AND cb.status = 'Completed'");
+            if ($fallbackQ) {
+                while ($r = $fallbackQ->fetch_assoc()) {
+                    $items[] = $r;
+                }
+            }
+        }
+
         $client = null;
         if (strpos($tid, 'BUILD-') === 0) {
             $buildId = intval(str_replace('BUILD-', '', $tid));
@@ -87,7 +180,34 @@ if ($method === 'GET') {
 
     if ($action === 'get_serials') {
         $id = intval($_GET['id']);
-        $query = $conn->query("SELECT serial_number FROM product_serials WHERE product_id = $id AND status = 'Available' ORDER BY id ASC");
+                $query = $conn->query("SELECT ps.serial_number
+                                                             FROM product_serials ps
+                                                             JOIN inventory i ON i.id = ps.product_id
+                                                             WHERE ps.product_id = $id
+                                                                 AND ps.status = 'Available'
+                                                                 AND i.stock > 0
+                                                                 AND NOT EXISTS (
+                                                                         SELECT 1
+                                                                         FROM build_items bi
+                                                                         JOIN custom_builds cb ON cb.id = bi.build_id
+                                                                         WHERE bi.serial_number = ps.serial_number
+                                                                             AND cb.status NOT IN ('Cancelled', 'Completed')
+                                                                 )
+                                                                 AND (
+                                                                         SELECT COUNT(*)
+                                                                         FROM product_serials ps2
+                                                                         WHERE ps2.product_id = ps.product_id
+                                                                             AND ps2.status = 'Available'
+                                                                             AND ps2.id <= ps.id
+                                                                             AND NOT EXISTS (
+                                                                                     SELECT 1
+                                                                                     FROM build_items bi2
+                                                                                     JOIN custom_builds cb2 ON cb2.id = bi2.build_id
+                                                                                     WHERE bi2.serial_number = ps2.serial_number
+                                                                                         AND cb2.status NOT IN ('Cancelled', 'Completed')
+                                                                             )
+                                                                 ) <= i.stock
+                                                             ORDER BY ps.id ASC");
         $serials = [];
         if ($query) { while($row = $query->fetch_assoc()) { $serials[] = $row; } }
         echo json_encode($serials);
@@ -99,7 +219,29 @@ if ($method === 'GET') {
         $sql = "SELECT i.*, ps.serial_number as scanned_serial 
                 FROM product_serials ps 
                 JOIN inventory i ON ps.product_id = i.id 
-                WHERE ps.serial_number = '$sn' AND ps.status = 'Available' 
+                                WHERE ps.serial_number = '$sn' AND ps.status = 'Available'
+                                    AND i.stock > 0
+                                    AND NOT EXISTS (
+                                            SELECT 1
+                                            FROM build_items bi
+                                            JOIN custom_builds cb ON cb.id = bi.build_id
+                                            WHERE bi.serial_number = ps.serial_number
+                                                AND cb.status NOT IN ('Cancelled', 'Completed')
+                                    )
+                                    AND (
+                                            SELECT COUNT(*)
+                                            FROM product_serials ps2
+                                            WHERE ps2.product_id = ps.product_id
+                                                AND ps2.status = 'Available'
+                                                AND ps2.id <= ps.id
+                                                AND NOT EXISTS (
+                                                        SELECT 1
+                                                        FROM build_items bi2
+                                                        JOIN custom_builds cb2 ON cb2.id = bi2.build_id
+                                                        WHERE bi2.serial_number = ps2.serial_number
+                                                            AND cb2.status NOT IN ('Cancelled', 'Completed')
+                                                )
+                                    ) <= i.stock
                 LIMIT 1";
         $result = $conn->query($sql);
         $data = $result->fetch_assoc();
@@ -119,7 +261,27 @@ if ($method === 'GET') {
     elseif ($status === 'Returned') { $whereSQL .= " AND status = 'Returned'"; }
     if (!empty($startDate) && !empty($endDate)) { $whereSQL .= " AND sale_date BETWEEN '$startDate 00:00:00' AND '$endDate 23:59:59'"; }
 
-    $limit = 10;
+    // Include completed quotations that were archived without generated sales rows.
+    // Existing BUILD-* rows remain authoritative and are not duplicated.
+    $salesSource = "(
+        SELECT transaction_id, product_id, product_name, serial_number, quantity,
+               total_price, cost_price, sale_date, payment_method, status
+        FROM sales
+        UNION ALL
+        SELECT CONCAT('BUILD-', cb.id), bi.product_id, i.name, bi.serial_number,
+               bi.quantity, (bi.price_at_time * bi.quantity), i.cost_price,
+               cb.date_added, cb.payment_method, 'Sold'
+        FROM custom_builds cb
+        JOIN build_items bi ON bi.build_id = cb.id
+        JOIN inventory i ON i.id = bi.product_id
+        WHERE cb.status = 'Completed'
+          AND NOT EXISTS (
+              SELECT 1 FROM sales existing_sales
+              WHERE existing_sales.transaction_id = CONCAT('BUILD-', cb.id)
+          )
+    ) AS report_sales";
+
+    $limit = 20;
     $page = isset($_GET['page']) ? intval($_GET['page']) : 1;
     $offset = ($page - 1) * $limit;
 
@@ -133,7 +295,7 @@ if ($method === 'GET') {
             MAX(payment_method) as payment_method, 
             MAX(status) as status,
             SUM(quantity) as total_items
-        FROM sales 
+        FROM $salesSource
         $whereSQL 
         GROUP BY transaction_id 
         ORDER BY sale_date DESC 
@@ -148,16 +310,16 @@ if ($method === 'GET') {
     }
 
     // Count DISTINCT transactions for pagination
-    $countSql = "SELECT COUNT(DISTINCT transaction_id) as total FROM sales $whereSQL";
+    $countSql = "SELECT COUNT(DISTINCT transaction_id) as total FROM $salesSource $whereSQL";
     $totalRecords = $conn->query($countSql)->fetch_assoc()['total'];
 
     // KPI Calculation
     $kpiWhere = $whereSQL . ($status !== 'Returned' ? " AND status != 'Returned'" : "");
-    $kpiSql = "SELECT SUM(total_price) as revenue, SUM(cost_price * quantity) as total_cost FROM sales $kpiWhere";
+    $kpiSql = "SELECT SUM(total_price) as revenue, SUM(cost_price * quantity) as total_cost FROM $salesSource $kpiWhere";
     $kpi = $conn->query($kpiSql)->fetch_assoc();
     
     // Chart Data
-    $chartSql = "SELECT DATE(sale_date) as date, SUM(total_price) as rev, SUM(total_price - (cost_price * quantity)) as prof FROM sales $kpiWhere GROUP BY DATE(sale_date) ORDER BY date ASC";
+    $chartSql = "SELECT DATE(sale_date) as date, SUM(total_price) as rev, SUM(total_price - (cost_price * quantity)) as prof FROM $salesSource $kpiWhere GROUP BY DATE(sale_date) ORDER BY date ASC";
     $chartRes = $conn->query($chartSql);
     $chartLabels = []; $chartRevenue = []; $chartProfit = [];
     while($c = $chartRes->fetch_assoc()) {
@@ -211,10 +373,32 @@ elseif ($method === 'POST' && empty($action)) {
             $costPrice = $row['cost_price'];
 
             if ($serial) {
-                $checkStatus = $conn->query("SELECT status FROM product_serials WHERE serial_number = '$serial'");
+                $checkStatus = $conn->query("SELECT ps.status, ps.product_id,
+                                                    i.stock,
+                                                    (
+                                                        SELECT COUNT(*)
+                                                        FROM product_serials ps2
+                                                        WHERE ps2.product_id = ps.product_id
+                                                          AND ps2.status = 'Available'
+                                                          AND ps2.id <= ps.id
+                                                          AND NOT EXISTS (
+                                                              SELECT 1
+                                                              FROM build_items bi2
+                                                              JOIN custom_builds cb2 ON cb2.id = bi2.build_id
+                                                              WHERE bi2.serial_number = ps2.serial_number
+                                                                AND cb2.status NOT IN ('Cancelled', 'Completed')
+                                                          )
+                                                    ) AS available_position
+                                             FROM product_serials ps
+                                             JOIN inventory i ON i.id = ps.product_id
+                                             WHERE ps.serial_number = '$serial'
+                                             LIMIT 1");
                 $statusData = $checkStatus->fetch_assoc();
-                if ($statusData && $statusData['status'] !== 'Available') {
-                    throw new Exception("Cannot sell Serial '$serial'. It is marked as " . $statusData['status'] . ".");
+                if (!$statusData || $statusData['product_id'] != $prodId || $statusData['status'] !== 'Available') {
+                    throw new Exception("Cannot sell Serial '$serial'. It is not available for this product.");
+                }
+                if ((int) $statusData['available_position'] > (int) $statusData['stock']) {
+                    throw new Exception("Cannot sell Serial '$serial'. It is outside the current stock quantity.");
                 }
 
                 $checkActive = $conn->query("

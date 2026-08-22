@@ -77,27 +77,42 @@ elseif ($method === 'POST') {
 
     $conn->begin_transaction();
     try {
-        // 1. Count how many serials are pending for this exact product
+        // 1. Count serials currently waiting review for this product.
         $countQ = $conn->query("SELECT COUNT(id) as qty FROM product_serials WHERE product_id = $product_id AND status = 'Pending Review'");
         $pending_qty = intval($countQ->fetch_assoc()['qty']);
-        
-        if ($pending_qty === 0) {
+
+        // 2. Fallback repair: if there are no pending rows but the product already has available serials,
+        //    use the actual available-serial count so stock does not remain stale.
+        $availableQ = $conn->query("SELECT COUNT(id) as qty FROM product_serials WHERE product_id = $product_id AND status = 'Available'");
+        $available_qty = intval($availableQ->fetch_assoc()['qty']);
+
+        if ($pending_qty === 0 && $available_qty === 0) {
             throw new Exception("No pending items found for this product. It may have already been approved.");
         }
 
-        // 2. Mark those serials as 'Available' so they can be sold
-        $conn->query("UPDATE product_serials SET status = 'Available' WHERE product_id = $product_id AND status = 'Pending Review'");
+        if ($pending_qty > 0) {
+            // 2. Mark those serials as 'Available' so they can be sold.
+            $conn->query("UPDATE product_serials SET status = 'Available' WHERE product_id = $product_id AND status = 'Pending Review'");
+        }
 
-        // 3. Update the Master Inventory (Add to stock, update prices)
-        $stmt = $conn->prepare("UPDATE inventory SET stock = stock + ?, cost_price = ?, price = ? WHERE id = ?");
-        $stmt->bind_param("iddi", $pending_qty, $new_cost, $new_price, $product_id);
+        // 3. Recalculate the actual available serial count and sync inventory.stock to that value.
+        $syncQ = $conn->query("SELECT COUNT(id) as qty FROM product_serials WHERE product_id = $product_id AND status = 'Available'");
+        $live_serial_qty = intval($syncQ->fetch_assoc()['qty']);
+
+        $stockQ = $conn->query("SELECT stock FROM inventory WHERE id = $product_id LIMIT 1");
+        $current_stock = $stockQ && $stockQ->num_rows > 0 ? intval($stockQ->fetch_assoc()['stock']) : 0;
+        $final_stock = max($current_stock, $live_serial_qty);
+
+        $stmt = $conn->prepare("UPDATE inventory SET stock = ?, cost_price = ?, price = ? WHERE id = ?");
+        $stmt->bind_param("iddi", $final_stock, $new_cost, $new_price, $product_id);
         $stmt->execute();
 
         // 4. Log the action
         $uid = $_SESSION['user_id']; 
         $user = $_SESSION['name'] ?? 'System'; 
         $ip = $_SERVER['REMOTE_ADDR'];
-        $details = "Approved pricing for Product ID: $product_id. Added $pending_qty to live stock. New Price: ₱" . number_format($new_price, 2);
+        $approved_count = $pending_qty > 0 ? $pending_qty : $available_qty;
+        $details = "Approved pricing for Product ID: $product_id. Synced $approved_count serial(s) to live stock. New Price: ₱" . number_format($new_price, 2);
         
         $logStmt = $conn->prepare("INSERT INTO audit_logs (user_id, username, action, details, ip_address) VALUES (?, ?, 'Pricing Review', ?, ?)");
         $logStmt->bind_param("isss", $uid, $user, $details, $ip);

@@ -70,7 +70,7 @@ $csrf_token = $_SESSION['csrf_token'];
             <input type="hidden" id="recvReqId">
             <div style="margin-bottom:15px;"> 
                 <label style="font-size:11px; font-weight:bold; color:#a3aed0;">Delivery Receipt (DR) #</label> 
-                <input type="text" id="recvDrNumber" placeholder="Scan or type DR #" style="width:100%; padding:10px; border:1px solid #ccc; border-radius:6px; font-size:14px;"> 
+                <input type="text" id="recvDrNumber" placeholder="Scan or type DR #" required style="width:100%; padding:10px; border:1px solid #ccc; border-radius:6px; font-size:14px;"> 
             </div> 
             <div style="margin-bottom:15px;"> 
                 <label style="font-size:11px; font-weight:bold; color:#a3aed0;">Delivery Date</label> 
@@ -78,7 +78,7 @@ $csrf_token = $_SESSION['csrf_token'];
             </div> 
             <div style="margin-bottom:20px;"> 
                 <label style="font-size:11px; font-weight:bold; color:#a3aed0;">Courier / Delivery Personnel</label> 
-                <input type="text" id="recvDelMan" placeholder="Name of courier" style="width:100%; padding:10px; border:1px solid #ccc; border-radius:6px; font-size:14px;"> 
+                <input type="text" id="recvDelMan" placeholder="Name of courier" required style="width:100%; padding:10px; border:1px solid #ccc; border-radius:6px; font-size:14px;"> 
             </div>  
             <div class="modal-footer"><button class="btn-save" style="background:#476eef; width:100%;" onclick="proceedToProcessDelivery()">Next Step <i class="fa-solid fa-arrow-right"></i></button></div> 
         </div> 
@@ -225,11 +225,24 @@ $csrf_token = $_SESSION['csrf_token'];
             document.getElementById('deliveryDetailsModal').style.display = 'block';
         }
 
-        function proceedToProcessDelivery() { 
+        function proceedToProcessDelivery() {
+            const drNumber = document.getElementById('recvDrNumber').value.trim();
+            const deliveryMan = document.getElementById('recvDelMan').value.trim();
+
+            if (!drNumber || !deliveryMan) {
+                notifyWarning('Delivery receipt and delivery personnel are required before proceeding.');
+                if (!drNumber) {
+                    document.getElementById('recvDrNumber').focus();
+                } else {
+                    document.getElementById('recvDelMan').focus();
+                }
+                return;
+            }
+
             deliveryInfo = { 
-                dr_number: document.getElementById('recvDrNumber').value.trim() || 'N/A', 
+                dr_number: drNumber, 
                 delivery_date: document.getElementById('recvDelDate').value, 
-                delivery_man: document.getElementById('recvDelMan').value.trim() || 'N/A' 
+                delivery_man: deliveryMan 
             };  
             document.getElementById('deliveryDetailsModal').style.display = 'none';  
             

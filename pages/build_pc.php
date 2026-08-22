@@ -148,7 +148,7 @@ if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'customer') {
                     <h3 style="margin-top: 0; margin-bottom: 10px; color: white;"><i class="fa-solid fa-wand-magic-sparkles"></i> Let AI Build It For You</h3>
                     <p style="font-size: 14px; opacity: 0.9; margin-bottom: 15px;">Not sure what parts to pick? Tell our AI your budget and what you want to use the PC for!</p>
                     <div style="display: flex; gap: 10px;">
-                        <input type="text" id="aiBuildRequest" placeholder="e.g. I have ₱35,000 for a gaming PC to play Valorant..." style="flex: 1; padding: 12px; border: none; border-radius: 8px; outline: none;">
+                        <input type="text" id="aiBuildRequest" placeholder="e.g. I have ₱50,000 for a gaming PC to play Valorant..." style="flex: 1; padding: 12px; border: none; border-radius: 8px; outline: none;">
                         <button id="btnAutoBuild" onclick="triggerAutoBuild()" style="background: #ffb547; color: #2b3674; border: none; padding: 0 20px; border-radius: 8px; font-weight: bold; cursor: pointer; transition: 0.3s;">Build It!</button>
                     </div>
                     <div id="categoryContainer" style="display: flex; gap: 10px; flex-wrap: wrap; margin-top: 15px; margin-bottom: 15px;"></div>
@@ -234,7 +234,7 @@ if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'customer') {
             if (existing) {
                 existing.qty++;
             } else {
-                cart.push({ id: product.id, name: product.name, price: product.price, qty: 1 });
+                cart.push({ id: product.id, name: product.name, category: product.category, price: product.price, qty: 1 });
             }
             updateCartUI();
         }
@@ -270,6 +270,7 @@ if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'customer') {
                 });
             }
             document.getElementById("cartTotal").innerText = total.toLocaleString(undefined, {minimumFractionDigits: 2});
+            generateCategoryFilters();
         }
 
         // 3. Search Filter
@@ -449,9 +450,16 @@ if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'customer') {
             container.innerHTML = categories.map(cat => `
                 <div class="filter-pill ${cat === currentCategory ? 'active' : ''}" 
                      onclick="filterByCategory('${cat}', this)">
-                    ${cat}
+                    ${cat}${cat !== 'All' && getSelectedCategoryCount(cat) > 0 ? ` <span style="background:#05cd99; color:white; padding:2px 7px; border-radius:10px; font-size:10px; margin-left:4px;">${getSelectedCategoryCount(cat)}</span>` : ''}
                 </div>
             `).join('');
+        }
+
+        function getSelectedCategoryCount(category) {
+            return cart.reduce((count, item) => {
+                const catalogItem = catalog.find(product => product.id == item.id);
+                return count + ((item.category || catalogItem?.category) === category ? 1 : 0);
+            }, 0);
         }
 
         function filterByCategory(category, element) {

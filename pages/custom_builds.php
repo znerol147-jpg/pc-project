@@ -226,7 +226,7 @@ $csrf_token = $_SESSION['csrf_token'];
                 <div class="modal-footer">
                     <button type="button" class="btn-cancel" onclick="closeModal()">Cancel</button>
                     <button type="button" class="btn-save" onclick="saveQuoteOnly()" style="background: #05cd99; border-color: #05cd99;">Save Status</button>
-                    <button type="button" class="btn-save" onclick="openPaymentModal()">Process Payment <i class="fa-solid fa-arrow-right"></i></button>
+                    <button type="button" id="processPaymentBtn" class="btn-save" onclick="openPaymentModal()">Process Payment <i class="fa-solid fa-arrow-right"></i></button>
                 </div>
             </form>
         </div>
@@ -252,6 +252,18 @@ $csrf_token = $_SESSION['csrf_token'];
                     </div>
                 </div>
                 <div class="picker-grid" id="pickerGrid"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="outOfStockModal" class="modal" style="z-index: 2300;">
+        <div class="modal-content delete-content">
+            <div class="icon-box icon-orange"><i class="fa-solid fa-triangle-exclamation"></i></div>
+            <div class="delete-title">Product Out of Stock</div>
+            <div class="delete-text"> <span id="outOfStockProductName"></span> has no available stock. Add it to this quotation anyway?</div>
+            <div class="modal-footer" style="justify-content:center;">
+                <button type="button" class="btn-cancel" onclick="closeOutOfStockModal()">Cancel</button>
+                <button type="button" class="btn-save" style="background:#f97316;" onclick="confirmOutOfStockProduct()">Add to Quote</button>
             </div>
         </div>
     </div>
@@ -321,51 +333,6 @@ $csrf_token = $_SESSION['csrf_token'];
         </div>
     </div>
 
-    <div id="balanceModal" class="modal" style="z-index: 2200;">
-        <div class="modal-content" style="max-width: 400px;">
-            <div class="modal-header">
-                <h2><i class="fa-solid fa-wallet"></i> Pay Balance</h2>
-                <i class="fa-solid fa-xmark close-btn" onclick="document.getElementById('balanceModal').style.display='none'"></i>
-            </div>
-            
-            <input type="hidden" id="balModalId">
-            <input type="hidden" id="balModalAmountRaw">
-
-            <div class="form-group">
-                <label>Payment Method</label>
-                <select id="balModalMethod" style="width:100%; padding:10px; border-radius:8px;" onchange="toggleBalRefInput()">
-                    <option value="Cash">Cash</option>
-                    <option value="GCash">GCash</option>
-                    <option value="Bank Transfer">Bank Transfer</option>
-                </select>
-            </div>
-
-            <div class="form-group" id="balRefGroup" style="display: none;">
-                <label>Reference Number</label>
-                <input type="text" id="balRefNumber" class="client-input" placeholder="e.g. 10023948572">
-            </div>
-
-            <!-- PAYMENT UI UPDATE -->
-            <div class="form-group" style="margin-top:15px;">
-                <label>Total Amount to be Paid (₱)</label>
-                <input type="text" id="balModalAmountRawDisplay" class="client-input" style="font-size:18px; font-weight:700; background:#f4f7fe; color:#ee5d50; margin-bottom: 10px;" readonly>
-            </div>
-            <div class="form-group">
-                <label>Actual Amount Paid by Customer (₱)</label>
-                <input type="number" id="balModalInput" class="client-input" style="font-size:18px; font-weight:700; color:#476eef;" placeholder="Enter Amount" oninput="calculateBalChange()">
-            </div>
-            
-            <div class="balance-display" id="balChangeDisplay" style="margin-top:10px; font-size:16px; text-align:right; color:#05cd99; font-weight:800; display:none;">
-                Change: ₱0.00
-            </div>
-
-            <div class="modal-footer">
-                <button class="btn-cancel" onclick="document.getElementById('balanceModal').style.display='none'">Cancel</button>
-                <button class="btn-save" onclick="submitBalancePayment()">Pay & Finalize</button>
-            </div>
-        </div>
-    </div>
-
     <div id="validationModal" class="modal" style="z-index: 3000;"><div class="modal-content delete-content"><div class="icon-box icon-red"><i class="fa-solid fa-circle-exclamation"></i></div><div class="delete-title">Missing Information</div><div class="delete-text" id="validationText">Please add at least one part.</div><div class="modal-footer" style="justify-content:center;"><button class="btn-cancel" style="width:100%;" onclick="closeValidationModal()">Okay, Got it</button></div></div></div>
     <div id="completeModal" class="modal"><div class="modal-content delete-content"><div class="icon-box icon-green"><i class="fa-solid fa-check"></i></div><div class="delete-title">Mark as Completed?</div><div class="delete-text">Finalize quote and record revenue?<br><br>Proceed?</div><div class="modal-footer" style="justify-content:center;"><button class="btn-cancel" onclick="closeCompleteModal()">Cancel</button><button class="btn-restore-confirm" onclick="executeComplete()">Yes, Complete It</button></div></div></div>
     
@@ -391,10 +358,16 @@ $csrf_token = $_SESSION['csrf_token'];
         let totalBuildsCount = 0;
         let buildsPerPage = 15;
         let currentPaymentType = "Full"; 
+        let pendingOutOfStockItem = null;
 
         async function init() {
             if(typeof applyPermissions === 'function') applyPermissions();
             await Promise.all([fetchClients(), fetchInventory(), loadBuilds()]);
+
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('action') === 'process' && params.get('id')) {
+                await editBuild(params.get('id'));
+            }
         }
 
         async function fetchClients() {
@@ -490,17 +463,12 @@ $csrf_token = $_SESSION['csrf_token'];
 
                 let btns = `<div class="action-btn print-btn" onclick="printJobOrder(${b.id})" title="Print"><i class="fa-solid fa-print"></i></div>`;
                 
-                if ((b.payment_status === 'Partial' || b.payment_status === 'Unpaid') && !isViewingArchived && b.status !== 'Cancelled' && b.status !== 'Completed') {
-                    btns += `<div class="action-btn pay-btn" onclick="openBalanceModal(${b.id}, ${b.balance_due})" title="Pay Balance" style="background:#fff7ed; color:#ea580c; border:1px solid #ffedd5;"><i class="fa-solid fa-wallet"></i></div>`;
-                }
-
                 if (!isViewingArchived) {
                     if (b.status === 'Pending Approval') {
                         // Quick Approve Button for Customer Quotes
                         btns += `<div class="action-btn mark-btn" style="background:#05cd99; color:white; border:none;" onclick="approveCustomerQuote(${b.id})" title="Approve Customer Order"><i class="fa-solid fa-thumbs-up"></i></div>`;
                     } else if (b.status !== 'Completed' && b.status !== 'Cancelled') {
-                        // Edit / Process button ALWAYS shown for active builds
-                        btns += `<div class="action-btn edit-btn" onclick="editBuild(${b.id})" title="Process / Edit"><i class="fa-solid fa-pen"></i></div>`;
+                        btns += `<div class="action-btn edit-btn" onclick="editBuild(${b.id})" title="Process / Edit"><i class="fa-solid fa-gears"></i></div>`;
                         btns += `<div class="action-btn mark-btn" onclick="openCompleteModal(${b.id})" title="Complete"><i class="fa-solid fa-check"></i></div>`;
                     }
 
@@ -562,7 +530,11 @@ $csrf_token = $_SESSION['csrf_token'];
             const grandTotal = partsTotal + labor;
             const balance = Math.max(0, grandTotal - paidAmount);
             
-            let status = document.getElementById("status").value; 
+            let status = document.getElementById("status").value;
+            if (paidAmount > 0) {
+                status = 'In Progress';
+                document.getElementById("status").value = status;
+            }
 
             if (status === 'Completed') {
                 alert("❌ You cannot mark a build as 'Completed' from this Edit screen.\n\nPlease save your changes, collect the final payment, and use the Green Checkmark button on the table to officially finalize the sale.");
@@ -714,7 +686,28 @@ $csrf_token = $_SESSION['csrf_token'];
             fetchInventory().then(() => filterPicker('Service', document.querySelector('.picker-cat.service-cat')));
         }
 
-        function selectPart(id) { addPartRow(id, 1); closePartPicker(); }
+        function selectPart(id) {
+            const item = inventoryList.find(i => i.id == id);
+            if (item && Number(item.stock) <= 0) {
+                pendingOutOfStockItem = item;
+                document.getElementById("outOfStockProductName").innerText = item.name;
+                document.getElementById("outOfStockModal").style.display = "block";
+                return;
+            }
+
+            addPartRow(id, 1);
+        }
+
+        function closeOutOfStockModal() {
+            pendingOutOfStockItem = null;
+            document.getElementById("outOfStockModal").style.display = "none";
+        }
+
+        function confirmOutOfStockProduct() {
+            if (!pendingOutOfStockItem) return;
+            addPartRow(pendingOutOfStockItem.id, 1);
+            closeOutOfStockModal();
+        }
         
         function addPartRow(pid="", qty=1, serialVal="") {
             if (serialVal === null || serialVal === "null") serialVal = "";
@@ -765,6 +758,11 @@ $csrf_token = $_SESSION['csrf_token'];
             document.getElementById("clientSearchInput").readOnly = false;
             const clientToggle = document.querySelector(".client-toggle-btn");
             if(clientToggle) clientToggle.style.display = "block";
+            const processPaymentBtn = document.getElementById("processPaymentBtn");
+            processPaymentBtn.disabled = false;
+            processPaymentBtn.style.opacity = "1";
+            processPaymentBtn.style.cursor = "pointer";
+            processPaymentBtn.title = "Process Payment";
             
             document.getElementById("modalTitle").innerText = "Add Quotation";
         }
@@ -789,6 +787,14 @@ $csrf_token = $_SESSION['csrf_token'];
             document.getElementById("technician").value=b.technician; 
             document.getElementById("status").value=b.status; 
             document.getElementById("laborFee").value=b.labor_fee; 
+
+            if (b.payment_status === 'Paid') {
+                const processPaymentBtn = document.getElementById("processPaymentBtn");
+                processPaymentBtn.disabled = true;
+                processPaymentBtn.style.opacity = "0.45";
+                processPaymentBtn.style.cursor = "not-allowed";
+                processPaymentBtn.title = "Paid quotes cannot be processed";
+            }
             
             const res=await fetch(`${API_URL}?action=get_items&build_id=${id}`,{credentials:'include'}); 
             const i=await res.json(); 
@@ -876,12 +882,6 @@ $csrf_token = $_SESSION['csrf_token'];
             const method = document.getElementById('payMethod').value;
             const group = document.getElementById('payRefGroup');
             if(method === 'GCash' || method === 'Bank Transfer' || method === 'Cheque') { group.style.display = 'block'; } else { group.style.display = 'none'; document.getElementById('payRefNumber').value = ''; }
-        }
-
-        function toggleBalRefInput() {
-            const method = document.getElementById('balModalMethod').value;
-            const group = document.getElementById('balRefGroup');
-            if(method === 'GCash' || method === 'Bank Transfer') { group.style.display = 'block'; } else { group.style.display = 'none'; document.getElementById('balRefNumber').value = ''; }
         }
 
         function openPaymentModal() {
@@ -996,70 +996,9 @@ $csrf_token = $_SESSION['csrf_token'];
         function renderPaginationControls() { /* Standard */ }
         function toggleArchives() { isViewingArchived = !isViewingArchived; document.getElementById("archiveToggleBtn").innerHTML = isViewingArchived ? '<i class="fa-solid fa-arrow-left"></i> Active' : '<i class="fa-solid fa-box-archive"></i> Archives'; currentPage = 1; loadBuilds(); }
 
-        window.onclick = function(e) { if(e.target == document.getElementById("buildModal")) closeModal(); if(e.target == document.getElementById("paymentModal")) closePaymentModal(); if(e.target == document.getElementById("pickerModal")) closePartPicker(); if(e.target == document.getElementById("warningModal")) closeWarningModal(); if(e.target == document.getElementById("validationModal")) closeValidationModal(); if(e.target == document.getElementById("archiveModal")) closeActionModal('archive'); }
+        window.onclick = function(e) { if(e.target == document.getElementById("buildModal")) closeModal(); if(e.target == document.getElementById("paymentModal")) closePaymentModal(); if(e.target == document.getElementById("pickerModal")) closePartPicker(); if(e.target == document.getElementById("outOfStockModal")) closeOutOfStockModal(); if(e.target == document.getElementById("warningModal")) closeWarningModal(); if(e.target == document.getElementById("validationModal")) closeValidationModal(); if(e.target == document.getElementById("archiveModal")) closeActionModal('archive'); }
         
         document.addEventListener("DOMContentLoaded", init);
-
-// --- NEW SMART BALANCE PAYMENT LOGIC ---
-function openBalanceModal(id, balance) {
-            document.getElementById("balModalId").value = id;
-            document.getElementById("balModalAmountRaw").value = balance;
-            
-            // Set the non-editable total amount
-            document.getElementById("balModalAmountRawDisplay").value = "₱" + Number(balance).toLocaleString('en-US', {minimumFractionDigits: 2});
-
-            document.getElementById("balModalInput").value = balance; 
-            
-            document.getElementById("balModalMethod").value = "Cash";
-            toggleBalRefInput();
-            document.getElementById("balChangeDisplay").style.display = "none";
-            
-            document.getElementById("balanceModal").style.display = "block";
-            document.getElementById("balModalInput").focus();
-        }
-
-        function calculateBalChange() {
-            const amount = parseFloat(document.getElementById('balModalInput').value) || 0;
-            const maxBalance = parseFloat(document.getElementById('balModalAmountRaw').value) || 0;
-            const changeDisplay = document.getElementById('balChangeDisplay');
-            
-            if (amount > maxBalance) {
-                const change = amount - maxBalance;
-                changeDisplay.innerText = "Change: ₱" + change.toLocaleString('en-US', {minimumFractionDigits: 2});
-                changeDisplay.style.display = "block";
-            } else {
-                changeDisplay.style.display = "none";
-            }
-        }
-
-        async function submitBalancePayment() {
-            const id = document.getElementById("balModalId").value;
-            const amount = parseFloat(document.getElementById("balModalInput").value);
-            const method = document.getElementById("balModalMethod").value;
-            const refNum = document.getElementById("balRefNumber").value;
-
-            if (!amount || amount <= 0) { alert("Please enter a valid amount."); return; }
-
-            try {
-                const res = await fetch(API_URL + "?action=pay_balance", { 
-                    method: "POST", headers: { "Content-Type": "application/json", 'X-CSRF-Token': CSRF_TOKEN }, 
-                    body: JSON.stringify({ id: id, amount: amount, payment_method: method, reference_number: refNum }) 
-                });
-                
-                const result = await res.json();
-                if (result.error) { alert(result.error); } else {
-                    document.getElementById("balanceModal").style.display = "none";
-                    let receiptMsg = `✅ Payment Successful!\n\n`;
-                    if(result.payment_applied !== undefined) {
-                        receiptMsg += `Amount Applied to Bill: ₱${Number(result.payment_applied).toLocaleString('en-US', {minimumFractionDigits: 2})}\n`;
-                        if (result.change > 0) { receiptMsg += `💸 CASHIER: Please give ₱${Number(result.change).toLocaleString('en-US', {minimumFractionDigits: 2})} in change.\n`; }
-                        receiptMsg += `Remaining Balance: ₱${Number(result.remaining_balance).toLocaleString('en-US', {minimumFractionDigits: 2})}\n`;
-                    } else { receiptMsg += result.message; }
-                    alert(receiptMsg);
-                    loadBuilds(); 
-                }
-            } catch (e) { console.error(e); alert("Error processing payment."); }
-        }
 
         document.addEventListener("DOMContentLoaded", function() {
             const scanner = document.getElementById("masterSerialScanner");
