@@ -306,7 +306,7 @@ $role = isset($_SESSION['role']) ? $_SESSION['role'] : '';
         </a>
         <?php endif; ?>
 
-        <?php if(in_array($role, ['admin', 'operation_manager', 'branch_manager', 'sales_associate', 'sales_manager', 'cashier'])): ?>
+        <?php if(in_array($role, ['admin','sales_associate', 'sales_manager', 'cashier'])): ?>
         <a href="pos.php" class="nav-item <?php echo $current_page == 'pos.php' ? 'active' : ''; ?>">
             <i class="fa-solid fa-cash-register"></i> <span>POS</span>
         </a>
