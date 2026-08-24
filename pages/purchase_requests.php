@@ -6,7 +6,7 @@ define('ACCESS_ALLOWED', true);
 if (!isset($_SESSION['role'])) { header("Location: ../index.php"); exit; }
 
 // 2. PERMISSIONS: All standard roles + Cashier allowed here
-$allowed_roles = ['admin', 'operation_manager', 'branch_manager', 'sales_associate', 'sales_manager', 'cashier'];
+$allowed_roles = ['admin'];
 if (!in_array($_SESSION['role'], $allowed_roles)) {
     header("Location: dashboard.php");
     exit;

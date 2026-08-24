@@ -48,7 +48,7 @@ elseif ($role === 'operation_manager' || $role === 'branch_manager') {
     // [UPDATED] Operations Logic - NO STOCK COUNTS
     
     // 1. Count Pending Purchase Orders
-    $q1 = $conn->query("SELECT COUNT(*) as count FROM purchase_orders WHERE status = 'Pending' AND is_archived = 0");
+    $q1 = $conn->query("SELECT COUNT(*) as count FROM purchase_orders WHERE status IN ('Issued', 'Partially Received', 'Ordered', 'Completed (Partial)') AND is_archived = 0");
     $opsPendingPO = $q1->fetch_assoc()['count'];
 
     // 2. Count Suppliers
@@ -61,10 +61,11 @@ elseif ($role === 'operation_manager' || $role === 'branch_manager') {
 
     // 4. Fetch Pending PO List (FIXED SQL QUERY)
     $opsPOList = $conn->query("
-        SELECT * 
-        FROM purchase_orders 
-        WHERE status = 'Pending' AND is_archived = 0
-        ORDER BY id DESC LIMIT 5
+        SELECT po.*, s.company_name AS supplier_name
+        FROM purchase_orders po
+        LEFT JOIN suppliers s ON po.supplier_id = s.id
+        WHERE po.status IN ('Issued', 'Partially Received', 'Ordered', 'Completed (Partial)') AND po.is_archived = 0
+        ORDER BY po.id DESC LIMIT 5
     ");
 
     // 5. Fetch Critical Items List (Name Only - No Stock Numbers)
@@ -250,8 +251,8 @@ elseif ($role === 'operation_manager' || $role === 'branch_manager') {
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 30px;">
-                <button class="big-btn" style="background: #f97316;" onclick="window.location.href='purchase_orders.php?action=new'">
-                    <i class="fa-solid fa-cart-plus"></i> Create Purchase Order
+                <button class="big-btn" style="background: #f97316;" onclick="window.location.href='<?php echo $role === 'operation_manager' ? "inventory.php?action=create_request" : "purchase_orders.php?action=new"; ?>'">
+                    <i class="fa-solid fa-cart-plus"></i> Create Purchase Request
                 </button>
                 <button class="big-btn big-btn-outline" onclick="window.location.href='suppliers.php'">
                     <i class="fa-solid fa-address-book"></i> Supplier Directory
@@ -271,7 +272,7 @@ elseif ($role === 'operation_manager' || $role === 'branch_manager') {
                         <tbody>
                             <?php if ($opsPOList && $opsPOList->num_rows > 0): ?>
                                 <?php while($po = $opsPOList->fetch_assoc()): ?>
-                                <tr>
+                                <tr onclick="window.location.href='inventory.php?action=receive&po_id=<?php echo (int) $po['id']; ?>'" style="cursor:pointer;">
                                     <td style="font-weight: 800; color: #476eef;">#PO-<?php echo htmlspecialchars($po['id']); ?></td>
                                     <td><?php echo htmlspecialchars($po['supplier_name'] ?? 'Unknown'); ?></td>
                                     <td><span class="badge-orange">Pending Arrival</span></td>
@@ -337,7 +338,7 @@ elseif ($role === 'operation_manager' || $role === 'branch_manager') {
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 30px;">
                 <button class="big-btn" onclick="window.location.href='custom_builds.php?action=new'">
-                    <i class="fa-solid fa-microchip"></i> New PC Build
+                    <i class="fa-solid fa-microchip"></i> New Quotation
                 </button>
                 <button class="big-btn big-btn-outline" onclick="window.location.href='inventory.php'">
                     <i class="fa-solid fa-magnifying-glass"></i> Check Inventory
@@ -502,10 +503,14 @@ elseif ($role === 'operation_manager' || $role === 'branch_manager') {
                     if(build.status === "In Progress") style = "background:rgba(71, 110, 239, 0.1); color:#476eef; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:600;";
                     
                     let spanHtml = style ? `<span style="${style}">${build.status}</span>` : `<span class="${badgeClass}" style="padding:2px 8px; font-size:11px;">${build.status}</span>`;
+                    const customerName = escapeHtml(build.display_name || build.customer_name);
+                    const customerHtml = currentUserRole === 'sales_associate'
+                        ? `<h4 style="cursor:pointer; color:#476eef;" onclick="window.location.href='custom_builds.php?action=process&id=${encodeURIComponent(build.id)}'" title="Process quotation">${customerName}</h4>`
+                        : `<h4>${customerName}</h4>`;
 
                     container.innerHTML += `
                         <div class="list-item">
-                            <div class="item-info"><h4>${build.display_name || build.customer_name}</h4><p>${build.build_type}</p></div>
+                            <div class="item-info">${customerHtml}<p>${escapeHtml(build.build_type)}</p></div>
                             ${spanHtml}
                         </div>`;
                 });

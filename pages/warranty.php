@@ -118,6 +118,8 @@ if (!isset($_SESSION['user_id']) || !in_array($_SESSION['role'], $allowed_roles)
         <div class="modal-content">
             <h3 style="color:#111c44; margin-top:0;">2. Technician Examination</h3>
             <p style="font-size:13px; color:#a3aed0;">Test the product and submit your findings.</p>
+            <label style="font-size:13px; font-weight:bold; color:#2b3674; margin-bottom:5px; display:block;">Technician Name</label>
+            <input type="text" id="technicianName" placeholder="Enter technician name" autocomplete="name">
             <textarea id="techNotes" rows="4" placeholder="Technician testing notes... (e.g. Capacitor blown, dead on arrival, or No issue found)"></textarea>
             <div class="btn-group">
                 <button class="btn-success" onclick="submitTechExam('Defect Verified')"><i class="fa-solid fa-check"></i> Verify Defect</button>
@@ -356,17 +358,61 @@ async function searchInvoice() {
         
         function closeModals() { 
             document.querySelectorAll('.modal').forEach(m => m.style.display = 'none'); 
+            document.getElementById('technicianName').value = '';
             document.getElementById('techNotes').value = ''; 
             document.getElementById('finalReason').value = '';
             document.getElementById('replacementSn').value = '';
         }
 
         async function submitTechExam(statusStr) {
+            const technicianName = document.getElementById('technicianName').value.trim();
             const notes = document.getElementById('techNotes').value.trim();
+            if(!technicianName) return notifyWarning("Technician name is required.");
             if(!notes) return notifyWarning("Technician notes are required.");
-            const res = await fetch('../api/warranty_api.php', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id: selectedClaimId, status: statusStr, tech_notes: notes }) });
+            const res = await fetch('../api/warranty_api.php', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id: selectedClaimId, status: statusStr, technician: technicianName, tech_notes: notes }) });
             const data = await res.json();
             if(data.status === 'success') { notifySuccess(data.message); closeModals(); loadClaims(); } else { notifyError(data.error); }
+        }
+
+        function printReplacementReceipt(receipt) {
+            const reference = `WAR-${receipt.claim_id}`;
+            const date = new Date(receipt.date).toLocaleDateString();
+            const product = escapeHtml(receipt.product_name || 'Replacement Item');
+            const customer = escapeHtml(receipt.customer_name || 'Customer');
+            const technician = escapeHtml(receipt.technician || 'N/A');
+            const serial = escapeHtml(receipt.replacement_serial || '-');
+            const amount = Number(receipt.price || 0);
+
+            const w = window.open('', '', 'width=900,height=1100');
+            if (!w) return notifyWarning('Please allow pop-ups to print the replacement receipt.');
+            w.document.write(`
+                <html><head><title>Receipt - ${reference}</title><style>
+                    @media print { @page { size:A4 portrait; margin:0; } body { margin:0; -webkit-print-color-adjust:exact; } }
+                    body { font-family:Arial,sans-serif; font-size:11px; color:#000; margin:0; }
+                    .page { width:210mm; min-height:296mm; padding:15mm 20mm; box-sizing:border-box; }
+                    .header { display:flex; align-items:flex-start; margin-bottom:20px; }
+                    .logo { width:100px; margin-right:20px; } .logo img { width:100%; }
+                    .company { margin-top:10px; text-align:center; } .company h2 { font-size:16px; margin:0 0 5px; text-transform:uppercase; }
+                    .company p { font-size:10px; font-weight:bold; margin:2px; text-transform:uppercase; }
+                    .title { text-align:center; font-weight:900; font-size:14px; margin:30px 0; letter-spacing:1px; }
+                    .info { display:flex; justify-content:space-between; font-weight:bold; margin-bottom:25px; }
+                    table { width:100%; border-collapse:collapse; margin-bottom:20px; } th,td { padding:8px 5px; border-bottom:1px solid #ddd; } th { text-align:left; }
+                    .total { width:40%; margin-left:auto; font-weight:bold; } .total div { display:flex; justify-content:space-between; margin:6px 0; }
+                    .note { margin-top:35px; padding:15px; border:1px dashed #999; line-height:1.5; }
+                    .signatures { display:flex; justify-content:space-between; margin-top:80px; text-align:center; font-weight:bold; }
+                    .signature { width:40%; border-top:1px solid #000; padding-top:6px; }
+                </style></head><body>
+                <div class="page">
+                    <div class="header"><div class="logo"><img src="../assets/img/logopc.png"></div><div class="company"><h2>PC PROJECT I.T. SERVICES</h2><p>GF GOKING BUILDING, CORRALES AVENUE, CAGAYAN DE ORO CITY 9000</p><p>CONTACT NO : 09171831487</p></div></div>
+                    <div class="title">WARRANTY REPLACEMENT RECEIPT</div>
+                    <div class="info"><div>Customer: ${customer}<br>Replacement Item: ${product}<br>Technician: ${technician}</div><div style="text-align:right;">Date: ${date}<br>Ref ID: ${reference}</div></div>
+                    <table><thead><tr><th>Qty</th><th>Product / Service</th><th>Replacement Serial #</th><th style="text-align:right">Value</th></tr></thead><tbody><tr><td>1</td><td>${product}</td><td>${serial}</td><td style="text-align:right">₱${amount.toLocaleString(undefined,{minimumFractionDigits:2})}</td></tr></tbody></table>
+                    <div class="total"><div><span>Replacement Value:</span><span>₱${amount.toLocaleString(undefined,{minimumFractionDigits:2})}</span></div><div style="border-top:1px dashed #000; padding-top:8px;"><span>Amount Paid:</span><span>₱0.00</span></div><div><span>Balance:</span><span>₱0.00</span></div></div>
+                    <div class="note"><b>Warranty Replacement:</b> This receipt confirms that the defective item was replaced under warranty. The replacement unit is recorded under the serial number shown above. No additional payment was collected for this replacement.</div>
+                    <div class="signatures"><div class="signature">Prepared / Released by</div><div class="signature">Received by Customer</div></div>
+                </div><script>setTimeout(() => { window.print(); }, 500);<\/script></body></html>
+            `);
+            w.document.close();
         }
 
         async function submitResolution() {
@@ -375,7 +421,12 @@ async function searchInvoice() {
             if(!reason) return notifyWarning("Final resolution details are required.");
             const res = await fetch('../api/warranty_api.php', { method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ id: selectedClaimId, status: 'Resolved', final_reason: reason, replacement_sn: repSn }) });
             const data = await res.json();
-            if(data.status === 'success') { notifySuccess(data.message); closeModals(); loadClaims(); } else { notifyError(data.error); }
+            if(data.status === 'success') {
+                notifySuccess(data.message);
+                closeModals();
+                loadClaims();
+                if (data.receipt) printReplacementReceipt(data.receipt);
+            } else { notifyError(data.error); }
         }
 
         loadClaims();

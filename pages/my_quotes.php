@@ -54,6 +54,9 @@ if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'customer') {
         .btn-accept:hover { background:#04b082; box-shadow: 0 4px 10px rgba(5, 205, 153, 0.3); transform: translateY(-2px);}
         
         .staff-notes { color:#e65100; font-size: 13px; font-weight: 600; background: #fff3e0; padding: 5px 8px; border-radius: 6px; display: inline-block; margin-top: 4px; }
+        .quote-view-tabs { display:flex; gap:10px; margin-bottom:20px; }
+        .quote-view-tab { background:#f4f7fe; color:#2b3674; border:1px solid #e0e7ff; padding:10px 16px; border-radius:8px; cursor:pointer; font-weight:700; }
+        .quote-view-tab.active { background:#476eef; color:white; border-color:#476eef; }
     </style>
 </head>
 <body>
@@ -72,6 +75,11 @@ if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'customer') {
                 ?>
                 <img src="<?php echo $avatarPath; ?>" alt="Profile" style="width: 45px; height: 45px; border-radius: 50%; object-fit: cover; border: 2px solid #e0e7ff;">
             </div>
+        </div>
+
+        <div class="quote-view-tabs" role="tablist" aria-label="Quote views">
+            <button type="button" id="activeQuotesTab" class="quote-view-tab active" onclick="showQuoteView('active')">Active Quotes</button>
+            <button type="button" id="completedQuotesTab" class="quote-view-tab" onclick="showQuoteView('completed')">Completed Quotes</button>
         </div>
 
         <div class="table-wrapper">
@@ -97,6 +105,7 @@ if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'customer') {
 
     <script>
         let allQuotes = [];
+        let currentQuoteView = 'active';
 
         async function loadMyQuotes() {
             try {
@@ -104,16 +113,34 @@ if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'customer') {
                 const data = await res.json();
                 
                 allQuotes = Array.isArray(data) ? data : (data.quotes || data.builds || []);
-                
+                renderQuotes();
+            } catch (err) {
+                console.error(err);
+                document.getElementById("quotesBody").innerHTML = `<tr><td colspan="8" style="text-align:center; color:red;">Failed to load quotes.</td></tr>`;
+            }
+        }
+
+        function showQuoteView(view) {
+            currentQuoteView = view;
+            document.getElementById('activeQuotesTab').classList.toggle('active', view === 'active');
+            document.getElementById('completedQuotesTab').classList.toggle('active', view === 'completed');
+            renderQuotes();
+        }
+
+        function renderQuotes() {
                 const tbody = document.getElementById("quotesBody");
                 tbody.innerHTML = "";
+                const visibleQuotes = allQuotes.filter(q => currentQuoteView === 'completed' ? q.status === 'Completed' : q.status !== 'Completed');
 
-                if (allQuotes.length === 0) {
-                    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; color:#a3aed0;">You haven't requested any quotes yet.</td></tr>`;
+                if (visibleQuotes.length === 0) {
+                    const emptyMessage = currentQuoteView === 'completed'
+                        ? 'You have no completed quotes yet.'
+                        : "You don't have any active quotes.";
+                    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; color:#a3aed0;">${emptyMessage}</td></tr>`;
                     return;
                 }
 
-                allQuotes.forEach(q => {
+                visibleQuotes.forEach(q => {
                     let badgeClass = 'default';
                     let statusText = q.status;
                     let displayStatus = q.status; // What the customer actually sees
@@ -170,10 +197,6 @@ if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'customer') {
                         </tr>
                     `;
                 });
-            } catch (err) {
-                console.error(err);
-                document.getElementById("quotesBody").innerHTML = `<tr><td colspan="8" style="text-align:center; color:red;">Failed to load quotes.</td></tr>`;
-            }
         }
 
         // --- NEW ACCEPT BUILD FUNCTION ---

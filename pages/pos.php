@@ -6,7 +6,7 @@ define('ACCESS_ALLOWED', true);
 if (!isset($_SESSION['role'])) { header("Location: ../index.php"); exit; }
 
 // 2. PERMISSIONS: All standard roles + Cashier allowed here
-$allowed_roles = ['admin', 'operation_manager', 'branch_manager', 'sales_associate', 'sales_manager', 'cashier'];
+$allowed_roles = ['admin', 'sales_associate', 'sales_manager', 'cashier'];
 if (!in_array($_SESSION['role'], $allowed_roles)) {
     header("Location: dashboard.php");
     exit;
@@ -87,9 +87,12 @@ $csrf_token = $_SESSION['csrf_token'];
             
             <!-- LEFT COLUMN: CART & SCANNER -->
             <div class="pos-left">
-                <div class="scan-box-wrapper">
-                    <i class="fa-solid fa-barcode fa-lg" style="color: #476eef;"></i>
-                    <input type="text" id="masterScanInput" class="scan-input" placeholder="Scan Barcode or Type Product Name..." autocomplete="off">
+                <div style="display:flex; gap:10px; align-items:center; margin-bottom:15px;">
+                    <div class="scan-box-wrapper" style="flex:1; margin-bottom:0;">
+                        <i class="fa-solid fa-barcode fa-lg" style="color: #476eef;"></i>
+                        <input type="text" id="masterScanInput" class="scan-input" placeholder="Scan Barcode or Type Product Name..." autocomplete="off">
+                    </div>
+                    <button type="button" class="btn-cancel" onclick="openClearScannerModal()" title="Clear scanner field"><i class="fa-solid fa-eraser"></i> Clear</button>
                 </div>
                 
                 <div style="min-height: 400px; max-height: 500px; overflow-y: auto; border: 1px solid #f4f7fe; border-radius: 8px;">
@@ -109,7 +112,6 @@ $csrf_token = $_SESSION['csrf_token'];
                         </tbody>
                     </table>
                 </div>
-                <button type="button" class="btn-add-row" onclick="addBatchRow()"><i class="fa-solid fa-plus"></i> Add Manual Row</button>
             </div>
 
             <!-- RIGHT COLUMN: PAYMENT -->
@@ -167,12 +169,41 @@ $csrf_token = $_SESSION['csrf_token'];
     <!-- Success Popup -->
     <div id="successPopup" class="success-popup"><div class="success-icon"><i class="fa-solid fa-circle-check"></i></div><div class="success-title">Success!</div><div class="success-text" id="successMessage">Action completed.</div></div>
 
+    <!-- CLEAR SCANNER CONFIRMATION MODAL -->
+    <div id="clearScannerModal" class="modal" style="z-index: 2050;">
+        <div class="modal-content" style="max-width: 400px;">
+            <div class="modal-header">
+                <h2><i class="fa-solid fa-eraser"></i> Clear Scanner</h2>
+                <i class="fa-solid fa-xmark close-btn" onclick="closeClearScannerModal()"></i>
+            </div>
+            <p style="font-size:14px; color:#64748b; margin:0 0 20px;">Are you sure you want to clear the scanner field?</p>
+            <div class="modal-footer">
+                <button type="button" class="btn-cancel" onclick="closeClearScannerModal()">Cancel</button>
+                <button type="button" class="btn-save" style="background:#ee5d50;" onclick="confirmClearScannerField()">Clear</button>
+            </div>
+        </div>
+    </div>
+
     <script>
         const SALES_API = "../api/reports_api.php";
         const INVENTORY_API = "../api/api.php"; 
 
         let inventoryList = [];
         let currentGrandTotal = 0; 
+
+        function openClearScannerModal() {
+            document.getElementById('clearScannerModal').style.display = 'block';
+        }
+
+        function closeClearScannerModal() {
+            document.getElementById('clearScannerModal').style.display = 'none';
+        }
+
+        function confirmClearScannerField() {
+            document.getElementById('masterScanInput').value = '';
+            closeClearScannerModal();
+            document.getElementById('masterScanInput').focus();
+        }
 
         document.addEventListener("DOMContentLoaded", function() {
             loadInventory();

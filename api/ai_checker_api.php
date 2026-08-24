@@ -13,8 +13,41 @@ if (!isset($_SESSION['user_id']) || $_SESSION['role'] !== 'customer') {
     die(json_encode(["status" => "error", "message" => "Unauthorized"]));
 }
 
-// 🚨 API KEY 🚨
-$apiKey = "AIzaSyA1i0sbeZiFE-cIYX2Y_IAOGpGWkZMbElg"; 
+function loadEnvironment($file) {
+    $env = [];
+    if (file_exists($file)) {
+        $lines = file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+        foreach ($lines as $line) {
+            $line = trim($line);
+            if ($line === '' || strpos($line, '#') === 0) continue;
+
+            $line = preg_replace('/^\xEF\xBB\xBF/', '', $line);
+            if (preg_match('/^\$?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)\s*;?\s*$/', $line, $matches)) {
+                $key = $matches[1];
+                $value = trim($matches[2]);
+            } else {
+                [$key, $value] = array_pad(explode('=', $line, 2), 2, '');
+                $key = trim($key);
+                $value = trim($value);
+            }
+
+            if ($key === '') continue;
+            $value = trim($value, " \t\n\r\0\x0B\"'");
+            $env[$key] = $value;
+        }
+    }
+    return $env;
+}
+
+// Path: __DIR__ = folder of ai_checker_api.php; ../ goes up one folder to reach root .env
+$env = loadEnvironment(__DIR__ . '/../.env');
+$apiKey = $env['GEMINI_API_KEY'] ?? '';
+$geminiModel = $env['GEMINI_MODEL'] ?? 'gemini-3.6-flash';
+
+if(empty($apiKey)){
+    ob_clean();
+    die(json_encode(["status"=>"error","message"=>"Missing Gemini API key in .env"]));
+}
 
 require_once '../config/db_connect.php';
 
@@ -32,8 +65,8 @@ try {
 
     $prompt = "You are an expert PC builder. A customer selected these PC parts: [" . $partsListText . "]. Check if these parts are compatible. If they are fully compatible, reply EXACTLY with 'ALL GOOD'. If there is a compatibility issue, explain it in one short, friendly sentence.";
 
-    // Connect using gemini-2.5-flash
-    $url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" . $apiKey;
+    // Connect using the configured Gemini model
+    $url = "https://generativelanguage.googleapis.com/v1beta/models/" . $geminiModel . ":generateContent?key=" . urlencode($apiKey);
 
     $data = [
         "contents" => [ ["parts" => [ ["text" => $prompt] ] ] ],

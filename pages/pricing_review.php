@@ -5,7 +5,7 @@ define('ACCESS_ALLOWED', true);
 if (!isset($_SESSION['role'])) { header("Location: ../index.php"); exit; }
 
 // Only Admin & Upper Management should dictate pricing
-$allowed_roles = ['admin', 'operation_manager', 'branch_manager'];
+$allowed_roles = ['admin'];
 if (!in_array($_SESSION['role'], $allowed_roles)) {
     echo "<script>alert('⛔ Access Denied'); window.location.href='dashboard.php';</script>";
     exit;

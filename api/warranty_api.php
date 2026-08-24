@@ -130,7 +130,12 @@ if ($method === 'PUT') {
     
     if ($newStatus === 'Defect Verified' || $newStatus === 'Rejected') {
         $techNotes = $conn->real_escape_string($input['tech_notes']);
-        $techName = $_SESSION['name'];
+        $techName = trim($input['technician'] ?? '');
+        if ($techName === '') {
+            http_response_code(400);
+            echo json_encode(["error" => "Technician name is required."]);
+            exit;
+        }
         
         $stmt = $conn->prepare("UPDATE warranty_claims SET status = ?, technician = ?, tech_notes = ? WHERE id = ?");
         $stmt->bind_param("sssi", $newStatus, $techName, $techNotes, $claimId);
@@ -144,6 +149,7 @@ if ($method === 'PUT') {
 
         $conn->begin_transaction();
         try {
+            $receipt = null;
             if (!empty($replacementSn)) {
                 $checkSnQ = $conn->query("SELECT id, product_id FROM product_serials WHERE serial_number = '$replacementSn' AND status = 'Available'");
                 if ($checkSnQ->num_rows === 0) {
@@ -151,6 +157,19 @@ if ($method === 'PUT') {
                 }
                 $snData = $checkSnQ->fetch_assoc();
                 $newProdId = $snData['product_id'];
+
+                $receiptQ = $conn->query("SELECT w.transaction_id, w.customer_name, w.technician, i.name AS product_name,
+                                                i.cost_price, i.price
+                                         FROM warranty_claims w
+                                         JOIN inventory i ON i.id = $newProdId
+                                         WHERE w.id = $claimId LIMIT 1");
+                if (!$receiptQ || !$receiptQ->num_rows) {
+                    throw new Exception("Unable to prepare the replacement receipt.");
+                }
+                $receipt = $receiptQ->fetch_assoc();
+                $receipt['claim_id'] = $claimId;
+                $receipt['replacement_serial'] = $replacementSn;
+                $receipt['date'] = date('Y-m-d H:i:s');
 
                 $conn->query("UPDATE product_serials SET status = 'Sold' WHERE serial_number = '$replacementSn'");
                 $conn->query("UPDATE inventory SET stock = stock - 1 WHERE id = $newProdId");
@@ -168,7 +187,7 @@ if ($method === 'PUT') {
             $stmt->execute();
             
             $conn->commit();
-            echo json_encode(["status" => "success", "message" => "Claim resolved and closed."]);
+            echo json_encode(["status" => "success", "message" => "Claim resolved and closed.", "receipt" => $receipt]);
             
         } catch (Exception $e) {
             $conn->rollback();

@@ -232,13 +232,24 @@ while ($itm = $itemsCheck->fetch_assoc()) {
     }
 }
                 $stmt = $conn->prepare("UPDATE custom_builds SET status = ?, is_archived = 1 WHERE id = ?");
+                if (!$stmt) {
+                    throw new Exception("Unable to prepare completed build update: " . $conn->error);
+                }
                 $stmt->bind_param("si", $status, $id);
-                $stmt->execute();
+                if (!$stmt->execute()) {
+                    throw new Exception("Unable to mark build as completed: " . $stmt->error);
+                }
         
                 $transId = "BUILD-" . $id;
                 $conn->query("DELETE FROM sales WHERE transaction_id = '$transId'");
                 $itemsQ = $conn->query("SELECT bi.product_id, bi.quantity, bi.price_at_time, bi.serial_number, i.cost_price, i.name FROM build_items bi JOIN inventory i ON bi.product_id = i.id WHERE bi.build_id = $id");
+                if (!$itemsQ) {
+                    throw new Exception("Unable to load completed build items: " . $conn->error);
+                }
                 $insertSale = $conn->prepare("INSERT INTO sales (transaction_id, product_id, product_name, serial_number, quantity, total_price, cost_price, sale_date, payment_method, status) VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), ?, 'Sold')");
+                if (!$insertSale) {
+                    throw new Exception("Unable to prepare completed sale records: " . $conn->error);
+                }
                 $buildQ = $conn->query("SELECT payment_method FROM custom_builds WHERE id = $id");
                 $payMethod = $buildQ->fetch_assoc()['payment_method'] ?? 'Cash';
         
@@ -266,7 +277,9 @@ while ($itm = $itemsCheck->fetch_assoc()) {
 
                             $singleQty = 1;
                             $insertSale->bind_param("sissidds", $transId, $pId, $pName, $serial, $singleQty, $price, $cost, $payMethod);
-                            $insertSale->execute();
+                            if (!$insertSale->execute()) {
+                                throw new Exception("Unable to record completed sale: " . $insertSale->error);
+                            }
                             if($serial) $conn->query("UPDATE product_serials SET status='Sold' WHERE serial_number='$serial'");
                         }
                      } else {
@@ -277,7 +290,9 @@ while ($itm = $itemsCheck->fetch_assoc()) {
                             $serial = isset($foundSerials[$i]) ? $foundSerials[$i] : null;
                             $singleQty = 1;
                             $insertSale->bind_param("sissidds", $transId, $pId, $pName, $serial, $singleQty, $price, $cost, $payMethod);
-                            $insertSale->execute();
+                            if (!$insertSale->execute()) {
+                                throw new Exception("Unable to record completed sale: " . $insertSale->error);
+                            }
                             if($serial) $conn->query("UPDATE product_serials SET status='Sold' WHERE serial_number='$serial'");
                          }
                      }

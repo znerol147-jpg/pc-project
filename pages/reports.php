@@ -5,7 +5,7 @@ define('ACCESS_ALLOWED', true);
 if (!isset($_SESSION['role'])) { header("Location: ../index.php"); exit; }
 
 // Only Admin & Management should see advanced reports
-$allowed_roles = ['admin', 'operation_manager', 'branch_manager', 'sales_manager', 'cashier'];
+$allowed_roles = ['admin', 'operation_manager', 'branch_manager', 'sales_manager', 'sales_associate'];
 if (!in_array($_SESSION['role'], $allowed_roles)) {
     echo "<script>alert('⛔ Access Denied'); window.location.href='dashboard.php';</script>";
     exit;
@@ -87,7 +87,8 @@ $role = $_SESSION['role'];
 
                 <input type="text" id="salesSearch" class="filter-input" placeholder="Search Txn ID..." style="flex:1;">
                 
-                <button class="btn-save" onclick="loadSales()"><i class="fa-solid fa-filter"></i> Apply Filters</button>
+                <button class="btn-save" onclick="applySalesFilters()"><i class="fa-solid fa-filter"></i> Apply Filters</button>
+                <button class="btn-cancel" onclick="resetSalesFilters()"><i class="fa-solid fa-rotate-left"></i> Reset</button>
                 <button class="btn-save" style="background:#111c44;" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
             </div>
 
@@ -123,13 +124,18 @@ $role = $_SESSION['role'];
                     <tbody id="salesTableBody"></tbody>
                 </table>
             </div>
+            <div id="salesPagination" style="display:flex; justify-content:space-between; align-items:center; margin-top:20px;">
+                <button id="salesPrevBtn" class="btn-filter" onclick="changeSalesPage(-1)" disabled><i class="fa-solid fa-arrow-left"></i> Previous</button>
+                <span id="salesPageInfo" style="font-weight:600; color:#2b3674;">Page 1 of 1</span>
+                <button id="salesNextBtn" class="btn-filter" onclick="changeSalesPage(1)" disabled>Next <i class="fa-solid fa-arrow-right"></i></button>
+            </div>
         </div>
 
         <!-- ================= INVENTORY REPORT TAB ================= -->
         <div id="tab-inventory" class="tab-content print-area">
-            
+            <div id="inventoryReportMeta" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:15px; font-size:12px; color:#707eae;"></div>
             <div class="report-filters">
-                <select id="invCatFilter" class="filter-input" onchange="loadInventoryReport()">
+                <select id="invCatFilter" class="filter-input" onchange="inventoryPage = 1; loadInventoryReport()">
                     <option value="All">All Categories</option>
                     <option value="Processor">Processor</option>
                     <option value="Motherboard">Motherboard</option>
@@ -141,7 +147,9 @@ $role = $_SESSION['role'];
                     <option value="Cooling System">Cooling System</option>
                     <option value="Peripherals">Peripherals</option>
                 </select>
-                <div style="flex:1;"></div>
+                <input type="text" id="inventorySearch" class="filter-input" placeholder="Search products..." oninput="inventoryPage = 1; filterInventoryReport()" style="flex:1;">
+                <button class="btn-filter" onclick="openInventoryColumns()"><i class="fa-solid fa-sliders"></i> Columns</button>
+                <button class="btn-filter" onclick="exportInventoryReport()"><i class="fa-solid fa-file-csv"></i> Export CSV</button>
                 <button class="btn-save" style="background:#111c44;" onclick="window.print()"><i class="fa-solid fa-print"></i> Print</button>
             </div>
 
@@ -155,8 +163,20 @@ $role = $_SESSION['role'];
                     <div class="kpi-value" id="invTotalStock">0 Units</div>
                 </div>
                 <div class="kpi-card">
+                    <div class="kpi-title">Available Sellable Stock</div>
+                    <div class="kpi-value" id="invAvailableStock" style="color:#05cd99;">0 Units</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-title">Defective / RMA Stock</div>
+                    <div class="kpi-value" id="invDefectiveStock" style="color:#f57f17;">0 Units</div>
+                </div>
+                <div class="kpi-card">
                     <div class="kpi-title">Total Asset Value</div>
                     <div class="kpi-value" id="invTotalAsset" style="color:#05cd99;">₱0.00</div>
+                </div>
+                <div class="kpi-card">
+                    <div class="kpi-title">Estimated Gross Margin</div>
+                    <div class="kpi-value" id="invEstimatedMargin" style="color:#05cd99;">₱0.00</div>
                 </div>
             </div>
 
@@ -164,15 +184,23 @@ $role = $_SESSION['role'];
                 <table style="width: 100%; border-collapse: collapse;">
                     <thead>
                         <tr>
-                            <th style="text-align:left; border-bottom:2px solid #eee; padding:10px;">Product Name</th>
-                            <th style="text-align:left; border-bottom:2px solid #eee; padding:10px;">Category</th>
-                            <th style="text-align:center; border-bottom:2px solid #eee; padding:10px;">Stock</th>
-                            <th style="text-align:right; border-bottom:2px solid #eee; padding:10px;">Unit Cost</th>
-                            <th style="text-align:right; border-bottom:2px solid #eee; padding:10px;">Total Asset Value</th>
+                            <th data-column="productName" onclick="sortInventoryReport('productName')" style="cursor:pointer;">Product Name</th><th data-column="category" onclick="sortInventoryReport('category')" style="cursor:pointer;">Category</th>
+                            <th data-column="qtyOnHand" onclick="sortInventoryReport('qtyOnHand')" style="cursor:pointer;">On Hand</th><th data-column="availableSellableQty" onclick="sortInventoryReport('availableSellableQty')" style="cursor:pointer;">Available</th>
+                            <th data-column="unitCost" onclick="sortInventoryReport('unitCost')" style="cursor:pointer;">Unit Cost</th><th data-column="lineTotalAssetValue" onclick="sortInventoryReport('lineTotalAssetValue')" style="cursor:pointer;">Asset Value</th>
+                            <th data-column="statusBadges">Status</th><th data-column="reservedQty">Reserved</th>
+                            <th data-column="defectiveQty">Defective</th><th data-column="unitSellPrice">Sell Price</th>
+                            <th data-column="linePotentialSalesValue" onclick="sortInventoryReport('linePotentialSalesValue')" style="cursor:pointer;">Potential Sales</th><th data-column="lineEstimatedGrossMargin" onclick="sortInventoryReport('lineEstimatedGrossMargin')" style="cursor:pointer;">Est. Margin</th>
+                            <th data-column="daysInStock" onclick="sortInventoryReport('daysInStock')" style="cursor:pointer;">Days in Stock</th>
                         </tr>
                     </thead>
                     <tbody id="inventoryTableBody"></tbody>
                 </table>
+            </div>
+            <div id="inventoryColumnModal" class="modal" style="z-index:3000;"><div class="modal-content" style="max-width:420px;"><div class="modal-header"><h2>Inventory Columns</h2><i class="fa-solid fa-xmark close-btn" onclick="closeInventoryColumns()"></i></div><div id="inventoryColumnOptions"></div><div class="modal-footer"><button class="btn-save" onclick="closeInventoryColumns()">Done</button></div></div></div>
+            <div id="inventoryPagination" style="display:flex; justify-content:space-between; align-items:center; margin-top:20px;">
+                <button id="inventoryPrevBtn" class="btn-filter" onclick="changeInventoryPage(-1)" disabled><i class="fa-solid fa-arrow-left"></i> Previous</button>
+                <span id="inventoryPageInfo" style="font-weight:600; color:#2b3674;">Page 1 of 1</span>
+                <button id="inventoryNextBtn" class="btn-filter" onclick="changeInventoryPage(1)" disabled>Next <i class="fa-solid fa-arrow-right"></i></button>
             </div>
 
         </div>
@@ -187,27 +215,52 @@ $role = $_SESSION['role'];
             event.currentTarget.classList.add('active');
 
             if(tab === 'sales') loadSales();
-            if(tab === 'inventory') loadInventoryReport();
+            if(tab === 'inventory') {
+                inventoryPage = 1;
+                loadInventoryReport();
+            }
         }
+
+        let salesPage = 1;
 
         function setQuickDate(range) {
             const today = new Date();
             let start = "";
-            let end = today.toISOString().split('T')[0];
+            let end = formatLocalDate(today);
 
             if (range === 'month') {
                 const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-                firstDay.setMinutes(firstDay.getMinutes() - firstDay.getTimezoneOffset());
-                start = firstDay.toISOString().split('T')[0];
+                start = formatLocalDate(firstDay);
             } 
             else if (range === 'year') {
                 const firstDay = new Date(today.getFullYear(), 0, 1);
-                firstDay.setMinutes(firstDay.getMinutes() - firstDay.getTimezoneOffset());
-                start = firstDay.toISOString().split('T')[0];
+                start = formatLocalDate(firstDay);
             }
 
             document.getElementById('startDate').value = start;
             document.getElementById('endDate').value = end;
+            salesPage = 1;
+            loadSales();
+        }
+
+        function formatLocalDate(date) {
+            const year = date.getFullYear();
+            const month = String(date.getMonth() + 1).padStart(2, '0');
+            const day = String(date.getDate()).padStart(2, '0');
+            return `${year}-${month}-${day}`;
+        }
+
+        function resetSalesFilters() {
+            document.getElementById('startDate').value = '';
+            document.getElementById('endDate').value = '';
+            document.getElementById('statusFilter').value = 'Sold';
+            document.getElementById('salesSearch').value = '';
+            salesPage = 1;
+            loadSales();
+        }
+
+        function applySalesFilters() {
+            salesPage = 1;
             loadSales();
         }
 
@@ -219,7 +272,7 @@ $role = $_SESSION['role'];
             const search = document.getElementById("salesSearch").value;
 
             try {
-                const res = await fetch(`../api/reports_api.php?start_date=${start}&end_date=${end}&status=${status}&search=${search}&limit=1000`, { credentials: 'include' });
+                const res = await fetch(`../api/reports_api.php?start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}&status=${encodeURIComponent(status)}&search=${encodeURIComponent(search)}&page=${salesPage}`, { credentials: 'include' });
                 const data = await res.json();
 
                 document.getElementById("kpiRevenue").innerText = `₱${Number(data.kpi.revenue || 0).toLocaleString(undefined, {minimumFractionDigits:2})}`;
@@ -231,6 +284,7 @@ $role = $_SESSION['role'];
 
                 if (!data.sales || data.sales.length === 0) {
                     tbody.innerHTML = "<tr><td colspan='8' style='text-align:center; padding:20px; color:#a3aed0;'>No sales records found for this period.</td></tr>";
+                    renderSalesPagination(data.pagination);
                     return;
                 }
 
@@ -259,7 +313,22 @@ $role = $_SESSION['role'];
                         </tr>
                     `;
                 });
+                renderSalesPagination(data.pagination);
             } catch(e) { console.error(e); }
+        }
+
+        function renderSalesPagination(pagination) {
+            const totalRecords = Number(pagination?.total_records || 0);
+            const limit = Number(pagination?.limit || 20);
+            const totalPages = Math.max(1, Math.ceil(totalRecords / limit));
+            document.getElementById('salesPageInfo').innerText = `Page ${salesPage} of ${totalPages}`;
+            document.getElementById('salesPrevBtn').disabled = salesPage <= 1;
+            document.getElementById('salesNextBtn').disabled = salesPage >= totalPages;
+        }
+
+        function changeSalesPage(direction) {
+            salesPage = Math.max(1, salesPage + direction);
+            loadSales();
         }
 
         // --- EXPANDABLE ROW LOGIC ---
@@ -325,53 +394,138 @@ $role = $_SESSION['role'];
         }
 
         // --- INVENTORY REPORT LOGIC ---
+        let inventoryPage = 1;
+        const inventoryPageSize = 20;
+        let inventoryReportRows = [];
+        let inventorySortColumn = 'category';
+        let inventorySortDirection = 1;
+        const inventoryDefaultColumns = ['productName', 'category', 'qtyOnHand', 'availableSellableQty', 'unitCost', 'lineTotalAssetValue', 'statusBadges'];
+        const inventoryAdvancedColumns = ['reservedQty', 'defectiveQty', 'unitSellPrice', 'linePotentialSalesValue', 'lineEstimatedGrossMargin', 'daysInStock'];
+        let inventoryVisibleColumns = JSON.parse(localStorage.getItem('inventoryVisibleColumns') || 'null') || [...inventoryDefaultColumns];
+
         async function loadInventoryReport() {
             const cat = document.getElementById("invCatFilter").value;
             
             try {
-                const res = await fetch(`../api/api.php?limit=-1&category=${encodeURIComponent(cat)}`, { credentials: 'include' });
+                const res = await fetch(`../api/reports_api.php?action=inventory_valuation&category=${encodeURIComponent(cat)}`, { credentials: 'include' });
                 const data = await res.json();
-                
-                const inventoryList = Array.isArray(data) ? data : (data.inventory || []);
-                const tbody = document.getElementById("inventoryTableBody");
-                tbody.innerHTML = "";
-
-                let totalItems = 0;
-                let totalStock = 0;
-                let totalAsset = 0;
-
-                const filtered = inventoryList.filter(i => i.category !== 'Service' && i.is_archived == 0);
-
-                if (filtered.length === 0) {
-                    tbody.innerHTML = "<tr><td colspan='5' style='text-align:center; padding:20px; color:#a3aed0;'>No inventory records found.</td></tr>";
-                } else {
-                    filtered.forEach(i => {
-                        const stock = parseInt(i.stock, 10) || 0;
-                        const cost = parseFloat(i.cost_price) || 0;
-                        const assetValue = stock * cost;
-
-                        totalItems++;
-                        totalStock += stock;
-                        totalAsset += assetValue;
-
-                        tbody.innerHTML += `
-                            <tr style="border-bottom: 1px solid #f8f9fc;">
-                                <td style="padding:10px; font-weight:bold; color:#2b3674;">${escapeHtml(i.name)}</td>
-                                <td style="padding:10px;">${escapeHtml(i.category)}</td>
-                                <td style="text-align:center; padding:10px; font-weight:bold; ${stock <= 5 ? 'color:#ee5d50;' : ''}">${stock}</td>
-                                <td style="text-align:right; padding:10px;">₱${cost.toLocaleString(undefined, {minimumFractionDigits:2})}</td>
-                                <td style="text-align:right; padding:10px; font-weight:bold; color:#476eef;">₱${assetValue.toLocaleString(undefined, {minimumFractionDigits:2})}</td>
-                            </tr>
-                        `;
-                    });
-                }
-
-                // Update KPIs
-                document.getElementById("invTotalItems").innerText = totalItems;
-                document.getElementById("invTotalStock").innerText = totalStock.toLocaleString() + " Units";
-                document.getElementById("invTotalAsset").innerText = `₱${totalAsset.toLocaleString(undefined, {minimumFractionDigits:2})}`;
+                inventoryReportRows = data.rows || [];
+                document.getElementById('inventoryReportMeta').innerText = `Category: ${cat} | Generated: ${data.generated_at || '-'}`;
+                filterInventoryReport();
 
             } catch(e) { console.error(e); }
+        }
+
+        function filterInventoryReport() {
+            const term = (document.getElementById('inventorySearch').value || '').toLowerCase();
+            const filtered = inventoryReportRows.filter(row =>
+                row.productName.toLowerCase().includes(term) || row.category.toLowerCase().includes(term)
+            );
+            filtered.sort((left, right) => {
+                const leftValue = left[inventorySortColumn];
+                const rightValue = right[inventorySortColumn];
+                if (typeof leftValue === 'string') return leftValue.localeCompare(rightValue) * inventorySortDirection;
+                return (Number(leftValue || 0) - Number(rightValue || 0)) * inventorySortDirection;
+            });
+            const totalItems = filtered.reduce((sum, row) => sum + row.qtyOnHand, 0);
+            const available = filtered.reduce((sum, row) => sum + row.availableSellableQty, 0);
+            const defective = filtered.reduce((sum, row) => sum + row.defectiveQty, 0);
+            const asset = filtered.reduce((sum, row) => sum + row.lineTotalAssetValue, 0);
+            const margin = filtered.reduce((sum, row) => sum + row.lineEstimatedGrossMargin, 0);
+            document.getElementById('invTotalItems').innerText = filtered.length;
+            document.getElementById('invTotalStock').innerText = `${totalItems.toLocaleString()} Units`;
+            document.getElementById('invAvailableStock').innerText = `${available.toLocaleString()} Units`;
+            document.getElementById('invDefectiveStock').innerText = `${defective.toLocaleString()} Units`;
+            document.getElementById('invTotalAsset').innerText = `₱${asset.toLocaleString(undefined, {minimumFractionDigits:2})}`;
+            document.getElementById('invEstimatedMargin').innerText = `₱${margin.toLocaleString(undefined, {minimumFractionDigits:2})}`;
+
+            const pageStart = (inventoryPage - 1) * inventoryPageSize;
+            renderInventoryRows(filtered.slice(pageStart, pageStart + inventoryPageSize));
+            renderInventoryPagination(filtered.length);
+        }
+
+        function sortInventoryReport(column) {
+            if (inventorySortColumn === column) inventorySortDirection *= -1;
+            else {
+                inventorySortColumn = column;
+                inventorySortDirection = 1;
+            }
+            inventoryPage = 1;
+            filterInventoryReport();
+        }
+
+        function money(value) { return `₱${Number(value || 0).toLocaleString(undefined, {minimumFractionDigits:2})}`; }
+
+        function renderInventoryRows(rows) {
+            const tbody = document.getElementById('inventoryTableBody');
+            tbody.innerHTML = '';
+            if (!rows.length) {
+                tbody.innerHTML = `<tr><td colspan="13" style="text-align:center; padding:20px; color:#a3aed0;">No inventory records found.</td></tr>`;
+                return;
+            }
+            let lastCategory = '';
+            rows.forEach(row => {
+                let html = '';
+                if (row.category !== lastCategory) {
+                    html += `<tr><td colspan="13" style="padding:10px; background:#f4f7fe; color:#476eef; font-weight:800;">${escapeHtml(row.category)}</td></tr>`;
+                    lastCategory = row.category;
+                }
+                const badges = row.statusBadges.length
+                    ? row.statusBadges.map(badge => `<span class="badge-orange" title="${escapeHtml(badge)}" style="margin:2px; display:inline-block;">${escapeHtml(badge)}</span>`).join('')
+                    : '<span style="color:#05cd99;">OK</span>';
+                const values = {
+                    productName: `<b>${escapeHtml(row.productName)}</b>`, category: escapeHtml(row.category), qtyOnHand: row.qtyOnHand,
+                    availableSellableQty: row.availableSellableQty, unitCost: money(row.unitCost), lineTotalAssetValue: money(row.lineTotalAssetValue),
+                    statusBadges: badges, reservedQty: row.reservedQty, defectiveQty: row.defectiveQty, unitSellPrice: money(row.unitSellPrice),
+                    linePotentialSalesValue: money(row.linePotentialSalesValue), lineEstimatedGrossMargin: money(row.lineEstimatedGrossMargin), daysInStock: row.daysInStock
+                };
+                const columns = ['productName','category','qtyOnHand','availableSellableQty','unitCost','lineTotalAssetValue','statusBadges','reservedQty','defectiveQty','unitSellPrice','linePotentialSalesValue','lineEstimatedGrossMargin','daysInStock'];
+                columns.forEach(column => { html += `<td data-column="${column}" style="padding:10px;">${values[column]}</td>`; });
+                tbody.innerHTML += `<tr style="border-bottom:1px solid #f8f9fc;">${html}</tr>`;
+            });
+            applyInventoryColumnVisibility();
+        }
+
+        function applyInventoryColumnVisibility() {
+            document.querySelectorAll('#tab-inventory [data-column]').forEach(cell => {
+                cell.style.display = inventoryVisibleColumns.includes(cell.dataset.column) ? '' : 'none';
+            });
+        }
+
+        function openInventoryColumns() {
+            const allColumns = [...inventoryDefaultColumns, ...inventoryAdvancedColumns];
+            document.getElementById('inventoryColumnOptions').innerHTML = allColumns.map(column => `<label style="display:block; padding:8px;"><input type="checkbox" data-column-toggle="${column}" ${inventoryVisibleColumns.includes(column) ? 'checked' : ''}> ${column}</label>`).join('');
+            document.querySelectorAll('[data-column-toggle]').forEach(input => input.onchange = () => {
+                inventoryVisibleColumns = allColumns.filter(column => document.querySelector(`[data-column-toggle="${column}"]`).checked);
+                localStorage.setItem('inventoryVisibleColumns', JSON.stringify(inventoryVisibleColumns));
+                renderInventoryRows(inventoryReportRows);
+            });
+            document.getElementById('inventoryColumnModal').style.display = 'block';
+        }
+
+        function closeInventoryColumns() { document.getElementById('inventoryColumnModal').style.display = 'none'; }
+
+        function exportInventoryReport() {
+            const headers = ['Product Name','Category','On Hand','Reserved','Defective','Available','Unit Cost','Sell Price','Asset Value','Potential Sales','Estimated Margin','Days in Stock','Status'];
+            const rows = inventoryReportRows.map(row => [row.productName,row.category,row.qtyOnHand,row.reservedQty,row.defectiveQty,row.availableSellableQty,row.unitCost,row.unitSellPrice,row.lineTotalAssetValue,row.linePotentialSalesValue,row.lineEstimatedGrossMargin,row.daysInStock,row.statusBadges.join('; ')]);
+            const csv = [headers, ...rows].map(row => row.map(value => `"${String(value ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8;'}));
+            link.download = `inventory-valuation-${formatLocalDate(new Date())}.csv`;
+            link.click();
+            URL.revokeObjectURL(link.href);
+        }
+
+        function renderInventoryPagination(totalItems) {
+            const totalPages = Math.max(1, Math.ceil(totalItems / inventoryPageSize));
+            document.getElementById('inventoryPageInfo').innerText = `Page ${inventoryPage} of ${totalPages}`;
+            document.getElementById('inventoryPrevBtn').disabled = inventoryPage <= 1;
+            document.getElementById('inventoryNextBtn').disabled = inventoryPage >= totalPages;
+        }
+
+        function changeInventoryPage(direction) {
+            inventoryPage = Math.max(1, inventoryPage + direction);
+            loadInventoryReport();
         }
 
         function escapeHtml(text) { 
@@ -380,13 +534,9 @@ $role = $_SESSION['role'];
         }
 
         document.addEventListener("DOMContentLoaded", () => {
-            const today = new Date();
-            const firstDay = new Date(today.getFullYear(), today.getMonth(), 1);
-            
-            firstDay.setMinutes(firstDay.getMinutes() - firstDay.getTimezoneOffset());
-            
-            document.getElementById('startDate').value = firstDay.toISOString().split('T')[0];
-            document.getElementById('endDate').value = today.toISOString().split('T')[0];
+            document.getElementById('startDate').value = '';
+            document.getElementById('endDate').value = '';
+            salesPage = 1;
             
             loadSales();
         });

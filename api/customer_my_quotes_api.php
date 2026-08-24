@@ -69,8 +69,10 @@ try {
         }
     }
 
-    $sql = "SELECT id, total_price, labor_fee, balance_due, payment_status, status, notes, date_added 
-            FROM custom_builds WHERE client_id = $clientId AND is_archived = 0 ORDER BY date_added DESC";
+        $sql = "SELECT id, total_price, labor_fee, balance_due, payment_status, status, notes, date_added 
+            FROM custom_builds
+            WHERE client_id = $clientId AND (is_archived = 0 OR status = 'Completed')
+            ORDER BY date_added DESC";
     $result = $conn->query($sql);
     
     $quotes = [];

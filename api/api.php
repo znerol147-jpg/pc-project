@@ -188,7 +188,10 @@ if ($method === 'GET' && empty($action)) {
 
     // --- DROPDOWN MODE ---
     if (isset($_GET['limit']) && $_GET['limit'] == -1) {
-        $sql = "SELECT * FROM inventory $whereSQL ORDER BY name ASC";
+        $sql = "SELECT inventory.*, suppliers.company_name as supplier_name
+            FROM inventory
+            LEFT JOIN suppliers ON inventory.supplier_id = suppliers.id
+            $whereSQL ORDER BY inventory.name ASC";
         $result = $conn->query($sql);
         $rows = [];
         while($r = $result->fetch_assoc()) $rows[] = $r;
@@ -501,8 +504,24 @@ if ($method === 'DELETE') {
 if ($method === 'GET' && $action === 'get_serials') {
     $id = intval($_GET['id']);
     
-    // 🚨 FIX: Removed "AND status = 'Available'" and added "status" to SELECT statement!
-    $query = $conn->query("SELECT serial_number, status, date_added FROM product_serials WHERE product_id = $id ORDER BY id DESC");
+        $query = $conn->query("SELECT ps.serial_number, ps.status, ps.date_added
+                                                     FROM product_serials ps
+                                                     JOIN inventory i ON i.id = ps.product_id
+                                                     WHERE ps.product_id = $id
+                                                         AND (
+                                                                 ps.status <> 'Available'
+                                                                 OR (
+                                                                         i.stock > 0
+                                                                         AND (
+                                                                                 SELECT COUNT(*)
+                                                                                 FROM product_serials ps2
+                                                                                 WHERE ps2.product_id = ps.product_id
+                                                                                     AND ps2.status = 'Available'
+                                                                                       AND ps2.id <= ps.id
+                                                                         ) <= i.stock
+                                                                 )
+                                                         )
+                                                     ORDER BY ps.id DESC");
     
     $serials = [];
     while($row = $query->fetch_assoc()) {
